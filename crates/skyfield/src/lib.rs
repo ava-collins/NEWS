@@ -9,5 +9,5 @@ use chrono_tz as _;
 pub mod bodies;
 pub mod engine;
 
-pub use bodies::Body;
+pub use bodies::{Body, Moieties, MoietiesError};
 pub use engine::{EclipticPosition, Ephemeris, EphemerisError, Siderust};
