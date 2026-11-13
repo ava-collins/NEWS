@@ -1,0 +1,372 @@
+{
+  "comment": [
+    "Apparent geocentric ecliptic-of-date longitude and latitude of the ten",
+    "bodies, in degrees, from the JPL Horizons API. This is the automated",
+    "accuracy oracle for crates/skyfield's Ephemeris implementation.",
+    "",
+    "Horizons reports these as 'ObsEcLon, ObsEcLat' (quantity 31), defined in",
+    "its own output header as: 'Observer-centered IAU76/80 ecliptic-of-date",
+    "longitude and latitude of the target centers' apparent position, with",
+    "light-time, gravitational deflection of light, and stellar aberrations.",
+    "Units: DEGREES'. That matches the spec's conventions: geocentric,",
+    "apparent, true obliquity (nutation applied), tropical.",
+    "",
+    "REGENERATING: issue one GET per body against the endpoint below with the",
+    "query parameters in 'query', substituting that body's COMMAND code from",
+    "'body_command_codes'. Parse the CSV rows between the $$SOE and $$EOE",
+    "markers; the two numeric columns are ObsEcLon and ObsEcLat.",
+    "",
+    "NOTE ON REF_PLANE: the project's convention list names REF_PLANE='ECLIPTIC'.",
+    "That parameter selects the reference plane of Horizons VECTORS and ELEMENTS",
+    "tables; it has no effect on an OBSERVER table. The OBSERVER route is used",
+    "here because it is the only one that yields *apparent* ecliptic longitude",
+    "and latitude in degrees, and QUANTITIES='31' is what selects the ecliptic",
+    "plane for it. The substance of the convention -- geocentric, ecliptic,",
+    "apparent -- is unchanged."
+  ],
+  "endpoint": "https://ssd.jpl.nasa.gov/api/horizons.api",
+  "query": {
+    "format": "text",
+    "COMMAND": "'<body code>'",
+    "OBJ_DATA": "'NO'",
+    "MAKE_EPHEM": "'YES'",
+    "EPHEM_TYPE": "'OBSERVER'",
+    "CENTER": "'500@399'",
+    "REF_SYSTEM": "'ICRF'",
+    "QUANTITIES": "'31'",
+    "ANG_FORMAT": "'DEG'",
+    "CSV_FORMAT": "'YES'",
+    "TLIST": "'1990-03-20 12:00' '1997-07-04 00:00' '2004-11-11 06:00' '2012-06-06 18:00' '2019-01-21 03:00' '2026-02-20 12:00' '2029-12-31 23:00'"
+  },
+  "body_command_codes": {
+    "Sun": "10",
+    "Moon": "301",
+    "Mercury": "199",
+    "Venus": "299",
+    "Mars": "499",
+    "Jupiter": "599",
+    "Saturn": "699",
+    "Uranus": "799",
+    "Neptune": "899",
+    "Pluto": "999"
+  },
+  "retrieved": "2026-11-13",
+  "horizons_api_version": "1.2",
+  "cases": [
+    {
+      "instant": "1990-03-20T12:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 359.6141087,
+          "latitude": -8.26e-05
+        },
+        "Moon": {
+          "longitude": 279.7052251,
+          "latitude": -3.0266282
+        },
+        "Mercury": {
+          "longitude": 0.9884248,
+          "latitude": -1.2508631
+        },
+        "Venus": {
+          "longitude": 313.5569608,
+          "latitude": 2.6071139
+        },
+        "Mars": {
+          "longitude": 306.5519235,
+          "latitude": -1.0238434
+        },
+        "Jupiter": {
+          "longitude": 91.7160293,
+          "latitude": 0.0562022
+        },
+        "Saturn": {
+          "longitude": 293.6990345,
+          "latitude": 0.2124799
+        },
+        "Uranus": {
+          "longitude": 279.3340161,
+          "latitude": -0.2927517
+        },
+        "Neptune": {
+          "longitude": 284.3736972,
+          "latitude": 0.8555779
+        },
+        "Pluto": {
+          "longitude": 227.5432295,
+          "latitude": 15.864773
+        }
+      }
+    },
+    {
+      "instant": "1997-07-04T00:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 102.066315,
+          "latitude": -7.55e-05
+        },
+        "Moon": {
+          "longitude": 92.9183262,
+          "latitude": -4.9513313
+        },
+        "Mercury": {
+          "longitude": 111.6801123,
+          "latitude": 1.833491
+        },
+        "Venus": {
+          "longitude": 126.3463955,
+          "latitude": 1.6094837
+        },
+        "Mars": {
+          "longitude": 186.82962,
+          "latitude": 0.0843392
+        },
+        "Jupiter": {
+          "longitude": 321.0406918,
+          "latitude": -0.8577579
+        },
+        "Saturn": {
+          "longitude": 19.6635654,
+          "latitude": -2.4261004
+        },
+        "Uranus": {
+          "longitude": 307.6816779,
+          "latitude": -0.641957
+        },
+        "Neptune": {
+          "longitude": 299.0277124,
+          "latitude": 0.4206553
+        },
+        "Pluto": {
+          "longitude": 243.249378,
+          "latitude": 12.8044093
+        }
+      }
+    },
+    {
+      "instant": "2004-11-11T06:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 229.1880937,
+          "latitude": 3.1e-06
+        },
+        "Moon": {
+          "longitude": 211.1256873,
+          "latitude": 0.094043
+        },
+        "Mercury": {
+          "longitude": 249.2481935,
+          "latitude": -2.4244159
+        },
+        "Venus": {
+          "longitude": 196.086545,
+          "latitude": 1.7659141
+        },
+        "Mars": {
+          "longitude": 210.0227979,
+          "latitude": 0.6144484
+        },
+        "Jupiter": {
+          "longitude": 189.7524395,
+          "latitude": 1.1402878
+        },
+        "Saturn": {
+          "longitude": 117.3350315,
+          "latitude": -0.0986656
+        },
+        "Uranus": {
+          "longitude": 332.8721896,
+          "latitude": -0.7739357
+        },
+        "Neptune": {
+          "longitude": 312.6959833,
+          "latitude": -0.0842645
+        },
+        "Pluto": {
+          "longitude": 260.8668206,
+          "latitude": 8.1540393
+        }
+      }
+    },
+    {
+      "instant": "2012-06-06T18:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 76.4178492,
+          "latitude": 2.44e-05
+        },
+        "Moon": {
+          "longitude": 287.9724288,
+          "latitude": 3.6035927
+        },
+        "Mercury": {
+          "longitude": 88.5608365,
+          "latitude": 1.8311999
+        },
+        "Venus": {
+          "longitude": 75.3044737,
+          "latitude": -0.0104639
+        },
+        "Mars": {
+          "longitude": 167.1285079,
+          "latitude": 0.9561351
+        },
+        "Jupiter": {
+          "longitude": 58.8591076,
+          "latitude": -0.7771626
+        },
+        "Saturn": {
+          "longitude": 203.0467808,
+          "latitude": 2.655031
+        },
+        "Uranus": {
+          "longitude": 8.0072055,
+          "latitude": -0.7073828
+        },
+        "Neptune": {
+          "longitude": 333.150475,
+          "latitude": -0.5905837
+        },
+        "Pluto": {
+          "longitude": 278.8236889,
+          "latitude": 3.8870459
+        }
+      }
+    },
+    {
+      "instant": "2019-01-21T03:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 300.7634072,
+          "latitude": 0.0001434
+        },
+        "Moon": {
+          "longitude": 119.4267709,
+          "latitude": 0.2453773
+        },
+        "Mercury": {
+          "longitude": 294.889199,
+          "latitude": -1.8068571
+        },
+        "Venus": {
+          "longitude": 254.5310784,
+          "latitude": 3.085308
+        },
+        "Mars": {
+          "longitude": 13.5282553,
+          "latitude": 0.1099842
+        },
+        "Jupiter": {
+          "longitude": 255.7999128,
+          "latitude": 0.6215262
+        },
+        "Saturn": {
+          "longitude": 283.7344297,
+          "latitude": 0.461628
+        },
+        "Uranus": {
+          "longitude": 28.6888845,
+          "latitude": -0.5220262
+        },
+        "Neptune": {
+          "longitude": 344.5866993,
+          "latitude": -0.964272
+        },
+        "Pluto": {
+          "longitude": 291.2715525,
+          "latitude": -0.1343791
+        }
+      }
+    },
+    {
+      "instant": "2026-02-20T12:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 331.8548656,
+          "latitude": 9.15e-05
+        },
+        "Moon": {
+          "longitude": 9.3764316,
+          "latitude": 2.6789247
+        },
+        "Mercury": {
+          "longitude": 349.8910018,
+          "latitude": 1.3753575
+        },
+        "Venus": {
+          "longitude": 342.6032863,
+          "latitude": -1.4491939
+        },
+        "Mars": {
+          "longitude": 322.0467634,
+          "latitude": -1.0881618
+        },
+        "Jupiter": {
+          "longitude": 105.65259,
+          "latitude": 0.3345309
+        },
+        "Saturn": {
+          "longitude": 0.7294509,
+          "latitude": -2.1396982
+        },
+        "Uranus": {
+          "longitude": 57.5786873,
+          "latitude": -0.1821536
+        },
+        "Neptune": {
+          "longitude": 0.7458957,
+          "latitude": -1.3084635
+        },
+        "Pluto": {
+          "longitude": 304.2945312,
+          "latitude": -3.8418427
+        }
+      }
+    },
+    {
+      "instant": "2029-12-31T23:00:00Z",
+      "bodies": {
+        "Sun": {
+          "longitude": 280.5598555,
+          "latitude": -6.49e-05
+        },
+        "Moon": {
+          "longitude": 237.8131594,
+          "latitude": -2.4590251
+        },
+        "Mercury": {
+          "longitude": 279.513732,
+          "latitude": 2.6358175
+        },
+        "Venus": {
+          "longitude": 289.5699694,
+          "latitude": 3.1454958
+        },
+        "Mars": {
+          "longitude": 314.6685693,
+          "latitude": -1.1652782
+        },
+        "Jupiter": {
+          "longitude": 230.5671691,
+          "latitude": 1.0000881
+        },
+        "Saturn": {
+          "longitude": 48.3991621,
+          "latitude": -2.3304245
+        },
+        "Uranus": {
+          "longitude": 75.5591908,
+          "latitude": 0.0373279
+        },
+        "Neptune": {
+          "longitude": 8.3778342,
+          "latitude": -1.5005023
+        },
+        "Pluto": {
+          "longitude": 309.1636731,
+          "latitude": -5.658091
+        }
+      }
+    }
+  ]
+}

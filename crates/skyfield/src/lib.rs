@@ -1,1 +1,13 @@
 //! Pure domain crate: ephemeris and astrology, no I/O.
+
+// Declared now, with its `serde` feature, because `chrono_tz::Tz` does not
+// implement `Serialize` without it and the observer type that carries a
+// timezone lands in a later task. The import keeps the dependency from reading
+// as unused until then.
+use chrono_tz as _;
+
+pub mod bodies;
+pub mod engine;
+
+pub use bodies::Body;
+pub use engine::{EclipticPosition, Ephemeris, EphemerisError, Siderust};
