@@ -40,7 +40,7 @@ use siderust::qtty::{AstronomicalUnit, Days, Degree, Degrees, Meters, Radian, Ra
 use siderust::time::{Interval, JulianDate, ModifiedJulianDate, Time, JD, MJD, TT, UTC};
 
 use crate::bodies::Body;
-use crate::engine::{EclipticPosition, Ephemeris, EphemerisError};
+use crate::engine::{is_supported, EclipticPosition, Ephemeris, EphemerisError, SUPPORTED_UNTIL};
 
 /// Speed of light in astronomical units per day, from the IAU 2009 system of
 /// constants: `86400 s * 299 792.458 km/s / 149 597 870.7 km`.
@@ -56,7 +56,7 @@ pub struct Siderust;
 
 impl Ephemeris for Siderust {
     fn position(&self, body: Body, at: DateTime<Utc>) -> Result<EclipticPosition, EphemerisError> {
-        let jd = julian_date_tt(at)?;
+        let jd = supported_julian_date_tt(at)?;
         let (longitude, latitude, distance_au) = apparent_ecliptic_of_date(body, jd);
 
         // Central difference over a day. A one-sided difference would bias the
@@ -82,7 +82,7 @@ impl Ephemeris for Siderust {
         lat: f64,
         lon: f64,
     ) -> Result<f64, EphemerisError> {
-        let mjd = modified_julian_date_tt(at)?;
+        let mjd = supported_modified_julian_date_tt(at)?;
         let altitude = altitude_provider(body).altitude_at(&site(lat, lon), mjd);
         Ok(altitude.to::<Degree>().value())
     }
@@ -99,7 +99,15 @@ impl Ephemeris for Siderust {
         if to <= from {
             return Ok(Vec::new());
         }
-        let window = Interval::new(modified_julian_date_tt(from)?, modified_julian_date_tt(to)?);
+        // `to` is exclusive, so a window may run right up to the end of
+        // coverage; anything past that would be answered by extrapolation.
+        if to > SUPPORTED_UNTIL {
+            return Err(EphemerisError::OutOfRange(to));
+        }
+        let window = Interval::new(
+            supported_modified_julian_date_tt(from)?,
+            modified_julian_date_tt(to)?,
+        );
 
         let events = crossings(
             altitude_provider(body),
@@ -123,7 +131,7 @@ impl Ephemeris for Siderust {
     }
 
     fn moon_illumination(&self, at: DateTime<Utc>) -> Result<f64, EphemerisError> {
-        let jd = julian_date_tt(at)?;
+        let jd = supported_julian_date_tt(at)?;
         let geometry = moon_phase_geocentric::<Vsop87Ephemeris>(jd);
         Ok(geometry.illuminated_fraction.value())
     }
@@ -324,9 +332,35 @@ impl AltitudeProvider for PlutoAltitude {
 // Time
 // ---------------------------------------------------------------------------
 
-/// TT Julian Date for a UTC instant. The backend's series are all argued in
-/// TT, and conflating it with UTC would misplace fast bodies by the Moon's
-/// motion over a minute or so.
+/// Reject an instant the engine can only answer for by extrapolating.
+///
+/// None of the three theories errors outside its interval of validity: each
+/// evaluates its series happily and returns a smoothly wrong answer. Pluto past
+/// 2099 is the sharpest case. Since nothing downstream can tell such an answer
+/// from a good one, the range is checked here, once, on the way in.
+fn check_supported(at: DateTime<Utc>) -> Result<(), EphemerisError> {
+    if is_supported(at) {
+        Ok(())
+    } else {
+        Err(EphemerisError::OutOfRange(at))
+    }
+}
+
+/// TT Julian Date for a UTC instant inside the supported range. The backend's
+/// series are all argued in TT, and conflating it with UTC would misplace fast
+/// bodies by the Moon's motion over a minute or so.
+fn supported_julian_date_tt(at: DateTime<Utc>) -> Result<JulianDate, EphemerisError> {
+    check_supported(at)?;
+    julian_date_tt(at)
+}
+
+fn supported_modified_julian_date_tt(
+    at: DateTime<Utc>,
+) -> Result<ModifiedJulianDate, EphemerisError> {
+    check_supported(at)?;
+    modified_julian_date_tt(at)
+}
+
 fn julian_date_tt(at: DateTime<Utc>) -> Result<JulianDate, EphemerisError> {
     utc_time(at).map(|t| t.to::<TT>().to::<JD>())
 }
@@ -514,6 +548,237 @@ mod tests {
             (new - 0.0002355).abs() < 1e-4,
             "expected Horizons' 0.0002355 at new moon, got {new}"
         );
+    }
+
+    // -- supported range ---------------------------------------------------
+    //
+    // The bound matters because no theory here reports its own validity: past
+    // 2099 the Pluto series extrapolates and returns a plausible wrong answer.
+    // These tests pin the boundary on every method of the trait.
+
+    use crate::engine::{is_supported, SUPPORTED_FROM, SUPPORTED_UNTIL};
+    use chrono::TimeDelta;
+
+    fn one_second() -> TimeDelta {
+        TimeDelta::try_seconds(1).expect("one second")
+    }
+
+    #[test]
+    fn supported_bounds_are_the_dates_documented() {
+        // The constants are written as Unix timestamps, so check them against
+        // the calendar dates their documentation claims.
+        assert_eq!(
+            SUPPORTED_FROM,
+            "1961-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+        assert_eq!(
+            SUPPORTED_UNTIL,
+            "2033-09-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+    }
+
+    #[test]
+    fn supported_until_stays_inside_the_backends_delta_t_horizon() {
+        // The upper bound is not a choice, it is a property of the time data
+        // compiled into `siderust`: past its ΔT prediction horizon the UT1
+        // conversion the altitude path needs panics. Updating `siderust` moves
+        // the horizon, so tie the constant to what the backend reports rather
+        // than to a date someone wrote down once.
+        let horizon_mjd = siderust::time::time_data_status()
+            .horizons
+            .delta_t_prediction_horizon_mjd;
+        let horizon = DateTime::from_timestamp(
+            // MJD 40587 is the Unix epoch.
+            ((horizon_mjd - 40_587.0) * 86_400.0) as i64,
+            0,
+        )
+        .expect("the ΔT horizon is a representable instant");
+
+        let margin = horizon - SUPPORTED_UNTIL;
+        assert!(
+            margin >= TimeDelta::try_days(7).unwrap(),
+            "SUPPORTED_UNTIL ({SUPPORTED_UNTIL}) leaves only {margin} before the \
+             backend's ΔT horizon ({horizon}); the crossing search samples up to \
+             two days past its window, so this risks the panic the bound exists \
+             to avoid"
+        );
+        assert!(
+            margin <= TimeDelta::try_days(120).unwrap(),
+            "SUPPORTED_UNTIL ({SUPPORTED_UNTIL}) is {margin} short of the \
+             backend's ΔT horizon ({horizon}); the backend's time data has \
+             moved, so the bound can be advanced"
+        );
+    }
+
+    #[test]
+    fn the_range_is_half_open_at_both_ends() {
+        assert!(!is_supported(SUPPORTED_FROM - one_second()));
+        assert!(is_supported(SUPPORTED_FROM));
+        assert!(is_supported(SUPPORTED_UNTIL - one_second()));
+        assert!(!is_supported(SUPPORTED_UNTIL));
+    }
+
+    #[test]
+    fn position_answers_at_both_boundaries_and_refuses_just_outside() {
+        for body in Body::ALL {
+            assert!(
+                Siderust.position(body, SUPPORTED_FROM).is_ok(),
+                "{body:?} refused the first supported instant"
+            );
+            assert!(
+                Siderust
+                    .position(body, SUPPORTED_UNTIL - one_second())
+                    .is_ok(),
+                "{body:?} refused the last supported instant"
+            );
+            assert_eq!(
+                Siderust.position(body, SUPPORTED_FROM - one_second()),
+                Err(EphemerisError::OutOfRange(SUPPORTED_FROM - one_second())),
+                "{body:?} answered before the range"
+            );
+            assert_eq!(
+                Siderust.position(body, SUPPORTED_UNTIL),
+                Err(EphemerisError::OutOfRange(SUPPORTED_UNTIL)),
+                "{body:?} answered past the range"
+            );
+        }
+    }
+
+    #[test]
+    fn a_far_future_instant_is_refused_rather_than_extrapolated() {
+        // The case that motivates the guard: for a position, year 12000 is not
+        // a failure the series reports, it is a smooth and entirely wrong
+        // answer; for an altitude it is a panic inside the backend. Both are
+        // worse than an error.
+        let far = utc(12000, 6, 1, 0, 0);
+        for body in Body::ALL {
+            assert_eq!(
+                Siderust.position(body, far),
+                Err(EphemerisError::OutOfRange(far))
+            );
+            assert_eq!(
+                Siderust.altitude(body, far, 51.4769, 0.0),
+                Err(EphemerisError::OutOfRange(far))
+            );
+        }
+        assert_eq!(
+            Siderust.moon_illumination(far),
+            Err(EphemerisError::OutOfRange(far))
+        );
+        assert_eq!(
+            Siderust.altitude_crossings(Body::Sun, far, far + one_second(), 51.4769, 0.0, 0.0),
+            Err(EphemerisError::OutOfRange(far + one_second())),
+            "a window past coverage must be refused before the search runs"
+        );
+    }
+
+    #[test]
+    fn an_instant_before_utc_existed_is_refused() {
+        // 1961 is where UTC begins; before it there is no leap-second history
+        // to label a civil instant with. The guard and the time layer agree on
+        // the answer, which is what keeps the documented bound honest.
+        let before = utc(1900, 6, 1, 0, 0);
+        assert_eq!(
+            Siderust.position(Body::Sun, before),
+            Err(EphemerisError::OutOfRange(before))
+        );
+        assert_eq!(
+            Siderust.altitude(Body::Sun, before, 51.4769, 0.0),
+            Err(EphemerisError::OutOfRange(before))
+        );
+    }
+
+    #[test]
+    fn altitude_and_moon_illumination_hold_the_same_boundary() {
+        let before = SUPPORTED_FROM - one_second();
+        let last = SUPPORTED_UNTIL - one_second();
+
+        assert!(Siderust
+            .altitude(Body::Sun, SUPPORTED_FROM, 51.4769, 0.0)
+            .is_ok());
+        assert!(Siderust.altitude(Body::Sun, last, 51.4769, 0.0).is_ok());
+        assert_eq!(
+            Siderust.altitude(Body::Sun, before, 51.4769, 0.0),
+            Err(EphemerisError::OutOfRange(before))
+        );
+        assert_eq!(
+            Siderust.altitude(Body::Sun, SUPPORTED_UNTIL, 51.4769, 0.0),
+            Err(EphemerisError::OutOfRange(SUPPORTED_UNTIL))
+        );
+
+        assert!(Siderust.moon_illumination(SUPPORTED_FROM).is_ok());
+        assert!(Siderust.moon_illumination(last).is_ok());
+        assert_eq!(
+            Siderust.moon_illumination(before),
+            Err(EphemerisError::OutOfRange(before))
+        );
+        assert_eq!(
+            Siderust.moon_illumination(SUPPORTED_UNTIL),
+            Err(EphemerisError::OutOfRange(SUPPORTED_UNTIL))
+        );
+    }
+
+    #[test]
+    fn a_crossing_window_may_run_to_the_very_end_of_coverage() {
+        // `to` is exclusive, so the last supported day must be searchable for
+        // every body. Getting this wrong would make Task 3's "midnight to next
+        // midnight" window fail on the final day alone, and the crossing search
+        // samples past its window, so this is the case the bound's margin to the
+        // backend's ΔT horizon exists for.
+        for body in Body::ALL {
+            let crossings = Siderust
+                .altitude_crossings(
+                    body,
+                    SUPPORTED_UNTIL - TimeDelta::try_days(1).unwrap(),
+                    SUPPORTED_UNTIL,
+                    51.4769,
+                    0.0,
+                    0.0,
+                )
+                .unwrap_or_else(|e| panic!("{body:?} on the last supported day: {e}"));
+            assert_eq!(crossings.len(), 2, "{body:?} got {crossings:?}");
+        }
+    }
+
+    #[test]
+    fn a_crossing_window_straying_outside_coverage_is_refused() {
+        let past_end = SUPPORTED_UNTIL + one_second();
+        assert_eq!(
+            Siderust.altitude_crossings(
+                Body::Sun,
+                SUPPORTED_UNTIL - TimeDelta::try_days(1).unwrap(),
+                past_end,
+                51.4769,
+                0.0,
+                0.0,
+            ),
+            Err(EphemerisError::OutOfRange(past_end)),
+            "a window reaching past coverage should be refused"
+        );
+
+        let before = SUPPORTED_FROM - TimeDelta::try_days(1).unwrap();
+        assert_eq!(
+            Siderust.altitude_crossings(
+                Body::Sun,
+                before,
+                SUPPORTED_FROM + TimeDelta::try_days(1).unwrap(),
+                51.4769,
+                0.0,
+                0.0,
+            ),
+            Err(EphemerisError::OutOfRange(before)),
+            "a window starting before coverage should be refused"
+        );
+    }
+
+    #[test]
+    fn out_of_range_says_what_the_range_is() {
+        // Task 9 turns this into an HTTP response, so the message has to name
+        // the bound rather than just the rejected instant.
+        let message = EphemerisError::OutOfRange(utc(12000, 6, 1, 0, 0)).to_string();
+        assert!(message.contains("12000"), "{message}");
+        assert!(message.contains("1961"), "{message}");
+        assert!(message.contains("2033"), "{message}");
     }
 
     #[test]

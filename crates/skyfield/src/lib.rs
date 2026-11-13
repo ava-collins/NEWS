@@ -10,4 +10,7 @@ pub mod bodies;
 pub mod engine;
 
 pub use bodies::{Body, Moieties, MoietiesError};
-pub use engine::{EclipticPosition, Ephemeris, EphemerisError, Siderust};
+pub use engine::{
+    is_supported, EclipticPosition, Ephemeris, EphemerisError, Siderust, SUPPORTED_FROM,
+    SUPPORTED_UNTIL,
+};
