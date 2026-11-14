@@ -75,6 +75,14 @@ impl Ephemeris for Siderust {
         })
     }
 
+    // Overridden because the longitude alone is a third of the work: the
+    // central difference `position` reports as `longitude_speed` costs two
+    // further apparent positions, and the aspect search wants neither.
+    fn longitude(&self, body: Body, at: DateTime<Utc>) -> Result<f64, EphemerisError> {
+        let jd = supported_julian_date_tt(at)?;
+        Ok(apparent_ecliptic_of_date(body, jd).0)
+    }
+
     fn altitude(
         &self,
         body: Body,
@@ -149,9 +157,11 @@ fn apparent_ecliptic_of_date(body: Body, jd: JulianDate) -> (f64, f64, f64) {
     // because the correction to the delay is the body's radial motion over the
     // delay itself, which moves the direction by well under a milliarcsecond
     // for every body here.
-    let geometric = geocentric_ecliptic_j2000(body, jd, jd);
+    // The Earth is at the same place for both, so it is placed once.
+    let earth = to_au(solar_system::Earth::vsop87e(jd));
+    let geometric = geocentric_ecliptic_j2000(body, jd, earth);
     let delay = Days::new(norm(geometric) / C_AU_PER_DAY);
-    let retarded = geocentric_ecliptic_j2000(body, jd - delay, jd);
+    let retarded = geocentric_ecliptic_j2000(body, jd - delay, earth);
     let distance_au = norm(retarded);
 
     // Annual aberration is defined on the mean equator and equinox of J2000
@@ -193,14 +203,17 @@ fn apparent_ecliptic_of_date(body: Body, jd: JulianDate) -> (f64, f64, f64) {
 
 /// Geometric position of `body` relative to the Earth's centre, in the IAU
 /// 2006 mean ecliptic of J2000 and in AU, with the body sampled at `jd_body`
-/// and the Earth at `jd_earth`.
+/// and the Earth at `earth_position`.
 ///
-/// Passing a retarded `jd_body` with the observing `jd_earth` is what applies
-/// light time: the photon left the body at `jd_body` and reaches the Earth's
-/// centre at `jd_earth`.
-fn geocentric_ecliptic_j2000(body: Body, jd_body: JulianDate, jd_earth: JulianDate) -> [f64; 3] {
+/// Passing a retarded `jd_body` with the observing Earth position is what
+/// applies light time: the photon left the body at `jd_body` and reaches the
+/// Earth's centre at the instant `earth_position` is for.
+fn geocentric_ecliptic_j2000(
+    body: Body,
+    jd_body: JulianDate,
+    earth_position: [f64; 3],
+) -> [f64; 3] {
     let body_position = barycentric_ecliptic_j2000(body, jd_body);
-    let earth_position = to_au(solar_system::Earth::vsop87e(jd_earth));
     [
         body_position[0] - earth_position[0],
         body_position[1] - earth_position[1],
@@ -306,7 +319,8 @@ struct PlutoAltitude;
 impl AltitudeProvider for PlutoAltitude {
     fn altitude_at(&self, observer: &Geodetic<ECEF>, mjd: ModifiedJulianDate) -> Radians {
         let jd: JulianDate = mjd.to::<JD>();
-        let geocentric = geocentric_ecliptic_j2000(Body::Pluto, jd, jd);
+        let earth = to_au(solar_system::Earth::vsop87e(jd));
+        let geocentric = geocentric_ecliptic_j2000(Body::Pluto, jd, earth);
         let ecliptic = Position::<Geocentric, EclipticMeanJ2000, AstronomicalUnit>::new(
             geocentric[0],
             geocentric[1],
@@ -779,6 +793,30 @@ mod tests {
         assert!(message.contains("12000"), "{message}");
         assert!(message.contains("1961"), "{message}");
         assert!(message.contains("2033"), "{message}");
+    }
+
+    #[test]
+    fn longitude_is_exactly_what_position_reports() {
+        // The override exists only to skip work `position` throws away, so it
+        // must not answer differently — not even in the last bit.
+        let at = utc(2026, 11, 13, 12, 0);
+        for body in Body::ALL {
+            assert_eq!(
+                Siderust.longitude(body, at).unwrap(),
+                Siderust.position(body, at).unwrap().longitude,
+                "{body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn longitude_refuses_the_instants_position_refuses() {
+        for outside in [SUPPORTED_FROM - one_second(), SUPPORTED_UNTIL] {
+            assert_eq!(
+                Siderust.longitude(Body::Moon, outside),
+                Err(EphemerisError::OutOfRange(outside))
+            );
+        }
     }
 
     #[test]

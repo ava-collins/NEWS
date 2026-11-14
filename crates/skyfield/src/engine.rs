@@ -154,6 +154,26 @@ pub trait Ephemeris {
     /// [`EphemerisError::OutOfRange`] if `at` is outside the supported range.
     fn position(&self, body: Body, at: DateTime<Utc>) -> Result<EclipticPosition, EphemerisError>;
 
+    /// Apparent geocentric ecliptic longitude of `body` at `at`, in degrees,
+    /// `[0, 360)` — [`EclipticPosition::longitude`] on its own.
+    ///
+    /// It has its own method because the aspect search asks for longitude and
+    /// nothing else at a few hundred instants per request, while
+    /// [`EclipticPosition::longitude_speed`] costs an implementation that
+    /// differences neighbouring instants two further evaluations it then
+    /// throws away. The default answers from [`Ephemeris::position`], so an
+    /// implementation for which the distinction buys nothing need not say
+    /// anything; one that can answer the narrower question more cheaply
+    /// overrides it. Either way the answer must equal what
+    /// [`Ephemeris::position`] reports.
+    ///
+    /// # Errors
+    ///
+    /// [`EphemerisError::OutOfRange`] if `at` is outside the supported range.
+    fn longitude(&self, body: Body, at: DateTime<Utc>) -> Result<f64, EphemerisError> {
+        self.position(body, at).map(|position| position.longitude)
+    }
+
     /// Topocentric altitude in degrees. No atmospheric refraction applied.
     ///
     /// # Errors

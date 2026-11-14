@@ -6,12 +6,14 @@
 // as unused until then.
 use chrono_tz as _;
 
+pub mod aspects;
 pub mod bodies;
 pub mod engine;
 pub mod events;
 pub mod rulers;
 pub mod zodiac;
 
+pub use aspects::{aspects_for, pair_orb, pair_orb_for, Aspect, AspectEvent, Band};
 pub use bodies::{Body, Moieties, MoietiesError};
 pub use engine::{
     is_supported, EclipticPosition, Ephemeris, EphemerisError, Siderust, SUPPORTED_FROM,
