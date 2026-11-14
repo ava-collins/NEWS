@@ -19,7 +19,7 @@ use chrono_tz::Tz;
 use serde::Serialize;
 
 use crate::bodies::Body;
-use crate::engine::{Ephemeris, EphemerisError, SUPPORTED_UNTIL};
+use crate::engine::{Ephemeris, EphemerisError, SUPPORTED_FROM, SUPPORTED_UNTIL};
 
 /// Altitude of the Sun's centre at sunrise and sunset: the Sun's semi-diameter
 /// plus standard atmospheric refraction at the horizon.
@@ -100,7 +100,7 @@ pub fn solar_day(
 
     if !in_day.is_empty() {
         // The day clips one half of the pair: widen to find the partner.
-        let wide_from = start - Duration::days(1);
+        let wide_from = (start - Duration::days(1)).max(SUPPORTED_FROM);
         let wide_to = (end + Duration::days(1))
             .min(SUPPORTED_UNTIL - END_MARGIN)
             .max(end);
@@ -213,38 +213,21 @@ pub struct MoonPhase {
     pub waxing: bool,
 }
 
-/// How far ahead to look when deciding whether the Moon is waxing. The Moon
-/// gains about half a degree an hour on the Sun, ample against rounding.
-const WAXING_STEP: Duration = Duration::hours(1);
-
-/// Angular separation of Moon and Sun along the ecliptic, `[0, 180]`.
-fn separation(eph: &impl Ephemeris, at: DateTime<Utc>) -> Result<f64, EphemerisError> {
-    let moon = eph.position(Body::Moon, at)?.longitude;
-    let sun = eph.position(Body::Sun, at)?.longitude;
-    let difference = (moon - sun).rem_euclid(360.0);
-    Ok(if difference > 180.0 {
-        360.0 - difference
-    } else {
-        difference
-    })
-}
-
 /// Phase of the Moon at `at`.
 ///
-/// The Moon is waxing while its separation from the Sun is growing, so the
-/// separation is compared at `at` and an hour later (an hour earlier in the
-/// final hour of the supported range, where a later instant is refused).
+/// The Moon is waxing while its elongation (ecliptic longitude east of the Sun)
+/// is in `[0, 180)`: 0 to 180 degrees runs from new to full, 180 to 360 from
+/// full back to new. This is exact at every instant, with no second sample and
+/// no fold at conjunction or opposition to reverse the answer.
 ///
 /// # Errors
 ///
 /// Propagates [`EphemerisError`] from the engine.
 pub fn moon_phase(eph: &impl Ephemeris, at: DateTime<Utc>) -> Result<MoonPhase, EphemerisError> {
     let illumination = eph.moon_illumination(at)?;
-    let waxing = if at + WAXING_STEP < SUPPORTED_UNTIL {
-        separation(eph, at + WAXING_STEP)? > separation(eph, at)?
-    } else {
-        separation(eph, at)? > separation(eph, at - WAXING_STEP)?
-    };
+    let moon = eph.position(Body::Moon, at)?.longitude;
+    let sun = eph.position(Body::Sun, at)?.longitude;
+    let waxing = (moon - sun).rem_euclid(360.0) < 180.0;
     Ok(MoonPhase {
         illumination,
         phase_name: name_phase(illumination, waxing),

@@ -26,7 +26,7 @@ fn assert_within_seconds(actual: DateTime<Utc>, expected: DateTime<Utc>, seconds
 }
 
 #[test]
-fn sunrise_and_sunset_match_published_times() {
+fn sunrise_and_sunset_match_horizons() {
     // New York, 40.7128 N 74.0060 W, 2026-11-12: 06:39:25 / 16:40:32 local.
     //
     // Expected times are interpolated from JPL Horizons (airless apparent
@@ -136,4 +136,37 @@ fn a_day_whose_midnight_is_skipped_by_dst_still_has_a_sunrise() {
         "sunrise {rise}"
     );
     assert!(sunset > sunrise);
+}
+
+/// Minutes either side of a syzygy at which `waxing` is asserted. The Moon
+/// gains about 0.5 degrees an hour on the Sun, so the old
+/// folded-separation comparison (which looked an hour ahead) was wrong for the
+/// last ~60 minutes before conjunction or opposition; 20 minutes sits well
+/// inside that window, 60 at its edge.
+const OFFSETS_MINUTES: [i64; 2] = [20, 60];
+
+fn waxing_at(base: DateTime<Utc>, minutes: i64) -> bool {
+    moon_phase(&Siderust, base + chrono::Duration::minutes(minutes))
+        .unwrap()
+        .waxing
+}
+
+#[test]
+fn waxing_flips_at_full_moon_not_before() {
+    // Full moon 2026-01-03 10:03 UTC.
+    let full = utc(2026, 1, 3, 10, 3);
+    for m in OFFSETS_MINUTES {
+        assert!(waxing_at(full, -m), "{m} min before full must be waxing");
+        assert!(!waxing_at(full, m), "{m} min after full must be waning");
+    }
+}
+
+#[test]
+fn waxing_flips_at_new_moon_not_before() {
+    // New moon 2026-01-18 19:52 UTC.
+    let new = utc(2026, 1, 18, 19, 52);
+    for m in OFFSETS_MINUTES {
+        assert!(!waxing_at(new, -m), "{m} min before new must be waning");
+        assert!(waxing_at(new, m), "{m} min after new must be waxing");
+    }
 }
