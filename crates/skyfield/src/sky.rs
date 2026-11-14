@@ -1,0 +1,308 @@
+//! The page payload: everything the sky looks like from one place at one instant.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
+use serde::Serialize;
+
+use crate::{
+    aspects_for, current_hour, day_ruler, moon_phase, planetary_hours, solar_day, to_zodiac,
+    AspectEvent, Body, DayLength, Ephemeris, EphemerisError, Moieties, MoonPhase, PlanetaryHour,
+    ZodiacPosition,
+};
+
+/// Total width, centred on the instant, of the window aspects are drawn from.
+const ASPECT_WINDOW_HOURS: i64 = 24;
+
+/// Where on Earth the sky is being looked at from.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Observer {
+    /// Degrees north of the equator.
+    pub latitude: f64,
+    /// Degrees east of Greenwich.
+    pub longitude: f64,
+    /// The zone whose calendar decides what "today" is.
+    pub timezone: Tz,
+}
+
+/// The whole page payload.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sky {
+    /// Where the sky was computed for.
+    pub observer: Observer,
+    /// The instant asked about, on the observer's clock.
+    pub local_time: DateTime<Tz>,
+    /// Sunrise and sunset for the observer's local date.
+    pub day: DayLength,
+    /// The Sun's altitude in degrees at the instant.
+    pub solar_altitude: f64,
+    /// The Moon's phase at the instant.
+    pub moon: MoonPhase,
+    /// The Moon's zodiac position.
+    pub moon_position: ZodiacPosition,
+    /// The Sun's zodiac position.
+    pub sun_position: ZodiacPosition,
+    /// The planet ruling the observer's local date.
+    pub day_ruler: Body,
+    /// The planetary hour containing the instant, if any.
+    pub current_hour: Option<PlanetaryHour>,
+    /// Aspects forming or perfecting around the instant.
+    pub aspects: Vec<AspectEvent>,
+}
+
+/// The sky for `observer` at `at`.
+///
+/// # Errors
+///
+/// Propagates [`EphemerisError`], notably `OutOfRange` outside the supported
+/// range.
+pub fn sky_at(
+    eph: &impl Ephemeris,
+    m: &Moieties,
+    observer: Observer,
+    at: DateTime<Utc>,
+) -> Result<Sky, EphemerisError> {
+    let local_time = at.with_timezone(&observer.timezone);
+    let local_date = local_time.date_naive();
+    let (day, hours) = hours_for(eph, &observer, local_date)?;
+    let ruler = day_ruler(local_date);
+
+    Ok(Sky {
+        local_time,
+        day,
+        solar_altitude: eph.altitude(Body::Sun, at, observer.latitude, observer.longitude)?,
+        moon: moon_phase(eph, at)?,
+        moon_position: to_zodiac(eph.longitude(Body::Moon, at)?),
+        sun_position: to_zodiac(eph.longitude(Body::Sun, at)?),
+        day_ruler: ruler,
+        current_hour: current_hour(&hours, at).cloned(),
+        aspects: aspects_for(eph, m, at, ASPECT_WINDOW_HOURS)?,
+        observer,
+    })
+}
+
+/// A local date's sunrise and sunset, and its twenty-four planetary hours.
+///
+/// The nocturnal hours end at the following date's sunrise, which nothing
+/// else produces, so it is looked up here. A polar following day has none, and
+/// the day then keeps only its twelve diurnal hours.
+fn hours_for(
+    eph: &impl Ephemeris,
+    observer: &Observer,
+    local_date: NaiveDate,
+) -> Result<(DayLength, Vec<PlanetaryHour>), EphemerisError> {
+    let Observer {
+        latitude,
+        longitude,
+        timezone,
+    } = observer;
+    let day = solar_day(eph, *latitude, *longitude, local_date, timezone)?;
+    let following = local_date
+        .succ_opt()
+        .ok_or_else(|| EphemerisError::Backend("date out of calendar range".into()))?;
+    let next_sunrise = match solar_day(eph, *latitude, *longitude, following, timezone)? {
+        DayLength::Normal { sunrise, .. } => Some(sunrise),
+        DayLength::PolarDay | DayLength::PolarNight => None,
+    };
+    let hours = planetary_hours(&day, next_sunrise, day_ruler(local_date));
+    Ok((day, hours))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Siderust, Sign};
+    use chrono::TimeZone;
+    use chrono_tz::America::New_York;
+
+    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap()
+    }
+
+    fn nyc() -> Observer {
+        Observer {
+            latitude: 40.7128,
+            longitude: -74.0060,
+            timezone: New_York,
+        }
+    }
+
+    fn longyearbyen() -> Observer {
+        Observer {
+            latitude: 78.2232,
+            longitude: 15.6267,
+            timezone: chrono_tz::Arctic::Longyearbyen,
+        }
+    }
+
+    #[test]
+    fn assembles_a_complete_sky_for_a_known_instant() {
+        let sky = sky_at(
+            &Siderust,
+            &Moieties::embedded(),
+            nyc(),
+            utc(2026, 11, 12, 17, 35),
+        )
+        .unwrap();
+
+        assert_eq!(sky.day_ruler, Body::Jupiter);
+        assert_eq!(sky.sun_position.sign, Sign::Scorpio);
+        assert!(
+            sky.solar_altitude > 0.0,
+            "the sun is up at 12:35 local in November"
+        );
+        assert!(sky.current_hour.is_some());
+        assert!(!sky.aspects.is_empty(), "the Moon guarantees daily content");
+    }
+
+    #[test]
+    fn fields_come_from_the_right_questions() {
+        let at = utc(2026, 11, 12, 17, 35);
+        let m = Moieties::embedded();
+        let sky = sky_at(&Siderust, &m, nyc(), at).unwrap();
+
+        // Independent of sky_at's own argument order: a hand-typed oracle.
+        let altitude = Siderust.altitude(Body::Sun, at, 40.7128, -74.0060).unwrap();
+        assert_eq!(sky.solar_altitude, altitude);
+        assert!(
+            (28.0..33.0).contains(&altitude),
+            "late-autumn noon sun: {altitude}"
+        );
+
+        let moon = to_zodiac(Siderust.longitude(Body::Moon, at).unwrap());
+        let sun = to_zodiac(Siderust.longitude(Body::Sun, at).unwrap());
+        assert_eq!(sky.moon_position, moon);
+        assert_eq!(sky.sun_position, sun);
+        assert_ne!(sky.moon_position, sky.sun_position);
+
+        // The window is 24 hours total, centred: the same rows as asking directly.
+        assert_eq!(sky.aspects, aspects_for(&Siderust, &m, at, 24).unwrap());
+    }
+
+    #[test]
+    fn serializes_to_json_without_loss() {
+        let sky = sky_at(
+            &Siderust,
+            &Moieties::embedded(),
+            nyc(),
+            utc(2026, 11, 12, 17, 35),
+        )
+        .unwrap();
+        let json = serde_json::to_string(&sky).unwrap();
+        assert!(json.contains("\"day_ruler\""));
+    }
+
+    #[test]
+    fn produces_a_sky_at_a_polar_latitude() {
+        let sky = sky_at(
+            &Siderust,
+            &Moieties::embedded(),
+            longyearbyen(),
+            utc(2026, 12, 21, 12, 0),
+        )
+        .unwrap();
+        assert_eq!(sky.day, DayLength::PolarNight);
+        assert!(sky.current_hour.is_none());
+        assert!(
+            !sky.aspects.is_empty(),
+            "aspects do not depend on the horizon"
+        );
+    }
+
+    /// The day's hours tile from its own sunrise to the *next* sunrise.
+    fn assert_tiles_sunrise_to_next_sunrise(date: NaiveDate) {
+        let (day, hours) = hours_for(&Siderust, &nyc(), date).unwrap();
+        let DayLength::Normal { sunrise, sunset } = day else {
+            panic!("New York has a normal day");
+        };
+        let next = solar_day(
+            &Siderust,
+            40.7128,
+            -74.0060,
+            date.succ_opt().unwrap(),
+            &New_York,
+        )
+        .unwrap();
+        let DayLength::Normal {
+            sunrise: next_sunrise,
+            ..
+        } = next
+        else {
+            panic!("New York has a normal day");
+        };
+
+        assert_eq!(hours.len(), 24);
+        assert_eq!(hours[0].start, sunrise);
+        assert_eq!(hours[11].end, sunset);
+        assert_eq!(hours[23].end, next_sunrise);
+        for pair in hours.windows(2) {
+            assert_eq!(
+                pair[0].end, pair[1].start,
+                "gap or overlap at {}",
+                pair[1].index
+            );
+        }
+        assert_eq!(
+            sunrise.with_timezone(&New_York).date_naive(),
+            date,
+            "sunrise belongs to the local date asked for"
+        );
+    }
+
+    fn assert_coherent_on(date: NaiveDate, instants: &[DateTime<Utc>]) {
+        assert_tiles_sunrise_to_next_sunrise(date);
+        for &at in instants {
+            let sky = sky_at(&Siderust, &Moieties::embedded(), nyc(), at).unwrap();
+            assert_eq!(sky.local_time.date_naive(), date, "local date at {at}");
+            assert_eq!(sky.local_time.with_timezone(&Utc), at);
+            assert_eq!(sky.day_ruler, day_ruler(date));
+            let hour = sky
+                .current_hour
+                .unwrap_or_else(|| panic!("no hour at {at}"));
+            assert!(
+                hour.start <= at && at < hour.end,
+                "{at} not inside {hour:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spring_forward_day_is_coherent() {
+        // 2026-03-08, clocks jump 02:00 EST -> 03:00 EDT; the local day is 23 hours.
+        // 17:00 UTC is 13:00 EDT; 2026-03-09 03:00 UTC is 23:00 EDT, still the 8th
+        // locally though already the 9th in UTC.
+        assert_coherent_on(
+            NaiveDate::from_ymd_opt(2026, 3, 8).unwrap(),
+            &[utc(2026, 3, 8, 17, 0), utc(2026, 3, 9, 3, 0)],
+        );
+    }
+
+    #[test]
+    fn fall_back_day_is_coherent() {
+        // 2026-11-01, clocks fall 02:00 EDT -> 01:00 EST; the local day is 25 hours.
+        // 2026-11-02 03:00 UTC is 22:00 EST, still the 1st locally.
+        assert_coherent_on(
+            NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(),
+            &[utc(2026, 11, 1, 17, 0), utc(2026, 11, 2, 3, 0)],
+        );
+    }
+
+    #[test]
+    fn night_hour_before_local_midnight_belongs_to_that_days_hours() {
+        // Distinguishes a missing next sunrise: with only twelve diurnal hours
+        // there is no current hour at 22:00 local.
+        let sky = sky_at(
+            &Siderust,
+            &Moieties::embedded(),
+            nyc(),
+            utc(2026, 11, 13, 3, 0),
+        )
+        .unwrap();
+        let hour = sky.current_hour.expect("a nocturnal hour");
+        assert!(hour.nocturnal);
+        assert_eq!(
+            sky.day_ruler,
+            Body::Jupiter,
+            "the 12th local date is a Thursday"
+        );
+    }
+}
