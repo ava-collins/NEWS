@@ -73,14 +73,91 @@ fn admits_a_tight_slow_aspect_perfecting_outside_the_window() {
     }));
 }
 
-#[test]
-fn applying_is_true_when_the_orb_is_closing() {
-    let events = events_today();
-    let e = events
+/// `applying` for one pair's square, `hours` from the [`Station`] centre.
+fn station_square_applying(hours: i64, a: Body, b: Body) -> bool {
+    let at = station_centre() + Duration::hours(hours);
+    aspects_for(&Station, &Moieties::embedded(), at, 24)
+        .unwrap()
         .iter()
-        .find(|e| e.applying)
-        .expect("expected an applying aspect");
-    assert!(e.orb_now >= 0.0);
+        .find(|e| e.a == a && e.b == b && e.aspect == Aspect::Square)
+        .unwrap_or_else(|| panic!("{a:?} square {b:?} should be in the register at {at}"))
+        .applying
+}
+
+#[test]
+fn applying_tracks_the_orb_closing_and_opening_across_a_vertex() {
+    // `applying` is the module's one non-obvious expression — two sign
+    // corrections applied to a rate — so it needs a test that pins the sign,
+    // not one that merely observes the flag exists. An earlier draft of the
+    // plan asserted `e.orb_now >= 0.0` for some event with `applying == true`,
+    // which is vacuous: `orb_now` is an absolute value and cannot be negative.
+    //
+    // The Station fixture has exactly known geometry. Mercury's longitude is
+    // the parabola `100 - 0.02 (h + 5)(h - 7)` in hours from the centre, so
+    // its rate is `-0.96 (h - 1)` degrees a day: it rises to a vertex an hour
+    // after the centre and falls after it. Saturn stands at 10, so the square
+    // perfects where Mercury reaches 100 — at -5 h and +7 h — and in between
+    // Mercury is *past* 100, which is the far side of the aspect.
+    //
+    // Each row below fixes one of the two sign corrections. Dropping the
+    // near-side correction flips the third and fourth; dropping the one for
+    // which body is named first flips the fourth and fifth; inverting the
+    // whole product flips all five.
+    for (hours, a, b, expected, why) in [
+        // Mercury is at 100.7 and still rising, so it is running away from the
+        // square it already passed: the orb opens.
+        (
+            0,
+            Body::Mercury,
+            Body::Saturn,
+            false,
+            "receding past the aspect",
+        ),
+        // Past the vertex Mercury falls back towards 100: the orb closes. Not
+        // +1 h, which is the vertex itself, where the rate is zero and the
+        // answer is neither.
+        (
+            3,
+            Body::Mercury,
+            Body::Saturn,
+            true,
+            "returning to the aspect",
+        ),
+        // Eight hours before the centre Mercury is at 99.1, short of 100 and
+        // rising: the separation is 89.1, closing on 90 from the near side.
+        (
+            -8,
+            Body::Mercury,
+            Body::Saturn,
+            true,
+            "closing from the near side",
+        ),
+        // Sun before Mercury in `Body::ALL`, so the longitude difference is
+        // negative: the Sun stands at 15 with Mercury at 100.7 and rising, a
+        // separation of 85.7 closing on 90.
+        (
+            0,
+            Body::Sun,
+            Body::Mercury,
+            true,
+            "closing, named the other way",
+        ),
+        // Same pair past the vertex: Mercury falls, the separation shrinks
+        // away from 90, and the orb opens.
+        (
+            3,
+            Body::Sun,
+            Body::Mercury,
+            false,
+            "opening, named the other way",
+        ),
+    ] {
+        assert_eq!(
+            station_square_applying(hours, a, b),
+            expected,
+            "{a:?} square {b:?} at {hours:+} h: {why}"
+        );
+    }
 }
 
 #[test]

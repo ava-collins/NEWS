@@ -39,6 +39,7 @@ use siderust::event::lunar::phase::moon_phase_geocentric;
 use siderust::qtty::{AstronomicalUnit, Days, Degree, Degrees, Meters, Radian, Radians};
 use siderust::time::{Interval, JulianDate, ModifiedJulianDate, Time, JD, MJD, TT, UTC};
 
+use crate::angles::signed_degrees;
 use crate::bodies::Body;
 use crate::engine::{is_supported, EclipticPosition, Ephemeris, EphemerisError, SUPPORTED_UNTIL};
 
@@ -261,17 +262,6 @@ fn to_au<C: ReferenceCenter>(
 
 fn norm(v: [f64; 3]) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
-/// Reduce a difference of angles in degrees to `(-180, 180]`, so that a body
-/// crossing 0 degrees does not read as a 360-degree jump.
-fn signed_degrees(degrees: f64) -> f64 {
-    let wrapped = degrees.rem_euclid(360.0);
-    if wrapped > 180.0 {
-        wrapped - 360.0
-    } else {
-        wrapped
-    }
 }
 
 // ---------------------------------------------------------------------------

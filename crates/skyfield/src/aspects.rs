@@ -23,6 +23,7 @@
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde::Serialize;
 
+use crate::angles::signed_degrees;
 use crate::bodies::{Body, Moieties};
 use crate::engine::{
     is_supported, EclipticPosition, Ephemeris, EphemerisError, SUPPORTED_FROM, SUPPORTED_UNTIL,
@@ -34,7 +35,12 @@ use crate::engine::{
 /// at under 17 degrees a day, so half an hour moves it by about a third of a
 /// degree. Two neighbouring samples therefore straddle a crossing rather than
 /// stepping over it, unless the function crosses and recrosses within the
-/// step, which takes a station falling inside that same half hour.
+/// step, which takes a station falling inside that same half hour. For a pair
+/// including the Moon that cannot happen at all, since Moon-pair relative
+/// motion never reverses; for a planet pair it takes the aspect's angle to
+/// fall inside an arc about ten microdegrees wide. If it ever did, the row
+/// survives: `exact` is `None` while an `orb_now` of nearly zero keeps the
+/// pair in the register through the orb filter.
 const GRID_STEP_MINUTES: i64 = 30;
 
 /// How closely a bracketed perfection is pinned down, in minutes.
@@ -330,16 +336,6 @@ fn to_the_second(instant: DateTime<Utc>) -> DateTime<Utc> {
     instant.with_nanosecond(0).unwrap_or(instant)
 }
 
-/// Reduce a difference of angles in degrees to `(-180, 180]`.
-fn signed_degrees(degrees: f64) -> f64 {
-    let wrapped = degrees.rem_euclid(360.0);
-    if wrapped > 180.0 {
-        wrapped - 360.0
-    } else {
-        wrapped
-    }
-}
-
 /// Every instant in `samples` where the sampled function crosses zero, in
 /// ascending order, each crossing once.
 ///
@@ -467,21 +463,6 @@ mod tests {
         assert_eq!(Aspect::Opposition.offsets(), &[180.0]);
         for aspect in [Aspect::Sextile, Aspect::Square, Aspect::Trine] {
             assert_eq!(aspect.offsets(), &[aspect.angle(), -aspect.angle()]);
-        }
-    }
-
-    #[test]
-    fn signed_degrees_lands_in_the_half_open_turn() {
-        for (input, expected) in [
-            (0.0, 0.0),
-            (180.0, 180.0),
-            (-180.0, 180.0),
-            (181.0, -179.0),
-            (359.0, -1.0),
-            (-359.0, 1.0),
-            (720.5, 0.5),
-        ] {
-            assert_eq!(signed_degrees(input), expected, "signed_degrees({input})");
         }
     }
 

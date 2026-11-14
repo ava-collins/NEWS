@@ -6,6 +6,8 @@
 // as unused until then.
 use chrono_tz as _;
 
+mod angles;
+
 pub mod aspects;
 pub mod bodies;
 pub mod engine;
