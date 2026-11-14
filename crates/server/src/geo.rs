@@ -40,19 +40,21 @@ const COUNTRY: &str = "cloudfront-viewer-country";
 /// usable location and a `GeoSource` that says honestly where it came from.
 ///
 /// Fallback order: header coordinates, then the country centroid, then
-/// Greenwich. The time zone is read from its own header independently, and is
-/// `Etc/UTC` when that header is missing or not a known zone.
+/// Greenwich. The time zone is read from its own header independently; when
+/// that header is missing or not a known zone it is estimated from the
+/// longitude (see [`zone_for_longitude`]), and the location source is not
+/// demoted for it.
 pub fn observer_from_headers(headers: &HeaderMap) -> (Observer, GeoSource) {
-    let timezone = header_str(headers, TIME_ZONE)
-        .and_then(|s| s.parse::<Tz>().ok())
-        .unwrap_or(Tz::Etc__UTC);
+    let header_zone = header_str(headers, TIME_ZONE).and_then(|s| s.parse::<Tz>().ok());
 
+    // The local date drives everything on the page, so a missing zone is
+    // estimated from the longitude rather than defaulted to UTC.
     let located = |latitude, longitude, source| {
         (
             Observer {
                 latitude,
                 longitude,
-                timezone,
+                timezone: header_zone.unwrap_or_else(|| zone_for_longitude(longitude)),
             },
             source,
         )
@@ -68,6 +70,21 @@ pub fn observer_from_headers(headers: &HeaderMap) -> (Observer, GeoSource) {
         return located(lat, lon, GeoSource::CountryCentroid);
     }
     located(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, GeoSource::Default)
+}
+
+/// A fixed-offset zone nearest to the longitude: 15 degrees per hour, rounded.
+/// Only used when the real zone is unknown. It loses DST and political
+/// boundaries but keeps the local date within about an hour of correct, where
+/// UTC would be wrong for up to twelve. `Etc/GMT` offsets use the POSIX inverted
+/// sign: UTC+9 is `Etc/GMT-9`.
+fn zone_for_longitude(longitude: f64) -> Tz {
+    let hours = (longitude / 15.0).round().clamp(-12.0, 12.0) as i32;
+    let name = match hours {
+        0 => return Tz::Etc__UTC,
+        h if h > 0 => format!("Etc/GMT-{h}"),
+        h => format!("Etc/GMT+{}", -h),
+    };
+    name.parse().unwrap_or(Tz::Etc__UTC)
 }
 
 /// The header's value as trimmed, non-empty text; `None` if absent, empty, or
@@ -315,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn bad_or_missing_timezone_is_utc_without_demoting_the_location() {
+    fn bad_or_missing_timezone_is_estimated_from_longitude_without_demoting_the_location() {
         for tz in [None, Some("Not/AZone"), Some(""), Some("america/new_york_")] {
             let mut pairs = vec![
                 ("cloudfront-viewer-latitude", "40.71"),
@@ -327,10 +344,41 @@ mod tests {
             let (obs, src) = observer_from_headers(&headers(&pairs));
             assert_eq!(
                 (src, obs.timezone),
-                (GeoSource::Headers, Tz::Etc__UTC),
+                (GeoSource::Headers, Tz::Etc__GMTPlus5),
                 "{tz:?}"
             );
         }
+    }
+
+    #[test]
+    fn zone_for_longitude_uses_the_inverted_posix_sign() {
+        for (lon, zone) in [
+            (139.7, Tz::Etc__GMTMinus9),
+            (-74.0, Tz::Etc__GMTPlus5),
+            (0.0, Tz::Etc__UTC),
+            (7.4, Tz::Etc__UTC),
+            (7.6, Tz::Etc__GMTMinus1),
+            (180.0, Tz::Etc__GMTMinus12),
+            (-180.0, Tz::Etc__GMTPlus12),
+        ] {
+            assert_eq!(zone_for_longitude(lon), zone, "{lon}");
+        }
+    }
+
+    // At 20:00 UTC it is already tomorrow in Tokyo. A UTC fallback would hand a
+    // far-eastern visitor yesterday's date.
+    #[test]
+    fn missing_zone_keeps_the_local_date_right_for_a_far_eastern_visitor() {
+        use chrono::{TimeZone, Utc};
+        let h = headers(&[
+            ("cloudfront-viewer-latitude", "35.68"),
+            ("cloudfront-viewer-longitude", "139.7"),
+        ]);
+        let (obs, src) = observer_from_headers(&h);
+        assert_eq!(src, GeoSource::Headers);
+        let instant = Utc.with_ymd_and_hms(2026, 11, 13, 20, 0, 0).unwrap();
+        let local = instant.with_timezone(&obs.timezone).date_naive();
+        assert_eq!(local.to_string(), "2026-11-14");
     }
 
     #[test]

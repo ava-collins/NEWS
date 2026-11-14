@@ -7,7 +7,12 @@
 //! United States is a point in Kansas, and for archipelagos or very large
 //! countries it may be hundreds of kilometres from where anyone lives) and are
 //! only used when CloudFront supplies no usable coordinates. The page labels
-//! such a location as an estimate. `XK` (Kosovo) is a user-assigned code that
+//! such a location as an estimate.
+//!
+//! Provenance: the values are hand-entered, not imported from a file. Ten of
+//! them (JP, BR, AU, EG, US, IN, RU, CL, NZ, ZA) have been spot-checked against
+//! the CIA World Factbook and match; the rest are unverified. A systematic
+//! audit of the whole table against a source is outstanding. `XK` (Kosovo) is a user-assigned code that
 //! CloudFront also emits.
 
 /// `(alpha-2 code, latitude, longitude)`, sorted by code.
