@@ -10,12 +10,32 @@ use crate::{
     ZodiacPosition, SUPPORTED_FROM, SUPPORTED_UNTIL,
 };
 
-/// First instant [`sky_at`] answers for: one day inside the engine's start.
-pub const SKY_SUPPORTED_FROM: DateTime<Utc> = shifted(SUPPORTED_FROM, 1);
-/// First instant [`sky_at`] refuses at the end: two days inside the engine's
-/// end, because the following date's sunrise search samples about two days
-/// past `at` (measured: 36 hours inside still fails, 48 succeeds).
-pub const SKY_SUPPORTED_UNTIL: DateTime<Utc> = shifted(SUPPORTED_UNTIL, -2);
+/// How far inside the engine's range [`sky_at`] stays, at both ends.
+///
+/// Derivation. `sky_at` looks up sunrise for the dates either side of the
+/// local one, and those searches reach past `at`. It was measured by calling
+/// `sky_at` with no validation at 12-hour steps inside each bound, in
+/// New_York, Kiritimati and Pago_Pago: at the upper bound 36 hours inside
+/// failed and 48 hours inside succeeded, because the following date's sunrise
+/// search samples about two days past its own window (the same overshoot the
+/// engine documents on `altitude_crossings`); at the lower bound 12 hours
+/// failed and 24 succeeded. The failure is also instant-dependent: at the
+/// lower bound the previous-date lookup only runs for pre-dawn instants, so a
+/// spot check at an afternoon instant can succeed and wrongly suggest the
+/// margin is unnecessary.
+///
+/// The margin is three days, deliberately larger than the measurement. The
+/// probe step was 12 hours, so 48 hours is the first tested success, not a
+/// proven minimum, and "about two days" set to exactly the tested edge has no
+/// slack. Three days out of a 72-year range costs nothing; a contract that
+/// silently breaks at the edge costs a wrong status code. Do not tighten this
+/// to the measured value.
+const MARGIN_DAYS: i64 = 3;
+
+/// First instant [`sky_at`] answers for: [`MARGIN_DAYS`] inside the engine's start.
+pub const SKY_SUPPORTED_FROM: DateTime<Utc> = shifted(SUPPORTED_FROM, MARGIN_DAYS);
+/// First instant [`sky_at`] refuses at the end: [`MARGIN_DAYS`] inside the engine's end.
+pub const SKY_SUPPORTED_UNTIL: DateTime<Utc> = shifted(SUPPORTED_UNTIL, -MARGIN_DAYS);
 
 const fn shifted(bound: DateTime<Utc>, days: i64) -> DateTime<Utc> {
     match DateTime::from_timestamp(bound.timestamp() + days * 86_400, 0) {
@@ -70,7 +90,7 @@ pub struct Sky {
 
 /// The sky for `observer` at `at`.
 ///
-/// The supported range is narrower than the engine's: a day at the start, two days at the end
+/// The supported range is narrower than the engine's by [`MARGIN_DAYS`] at each end
 /// ([`sky_is_supported`], not `is_supported`). Sunrise and sunset are looked up
 /// for the dates either side of the local one (the following sunrise bounds the
 /// night hours; the previous window serves pre-dawn instants), and those
@@ -378,10 +398,10 @@ mod tests {
 
     #[test]
     fn domain_range_is_inside_the_engines_and_refuses_cleanly() {
-        let day = Duration::days(1);
+        let margin = Duration::days(3);
         let second = Duration::seconds(1);
-        assert_eq!(SKY_SUPPORTED_FROM, SUPPORTED_FROM + day);
-        assert_eq!(SKY_SUPPORTED_UNTIL, SUPPORTED_UNTIL - day * 2);
+        assert_eq!(SKY_SUPPORTED_FROM, SUPPORTED_FROM + margin);
+        assert_eq!(SKY_SUPPORTED_UNTIL, SUPPORTED_UNTIL - margin);
 
         assert!(range_error(SKY_SUPPORTED_FROM).is_ok());
         assert!(range_error(SKY_SUPPORTED_UNTIL - second).is_ok());
@@ -397,7 +417,10 @@ mod tests {
         let m = Moieties::embedded();
         assert!(sky_at(&Siderust, &m, east, SKY_SUPPORTED_UNTIL - second).is_ok());
         assert!(sky_at(&Siderust, &m, west, SKY_SUPPORTED_FROM).is_ok());
-        // Outside the domain range but inside the engine's: a clean refusal.
+        // Outside the domain range but inside the engine's: a clean refusal,
+        // carrying the caller's instant. Without validation these succeed or
+        // fail depending on the instant (the lower-bound neighbour lookup only
+        // runs before dawn), so a single spot check proves nothing.
         for at in [SKY_SUPPORTED_FROM - second, SKY_SUPPORTED_UNTIL] {
             assert!(is_supported(at), "the engine would accept {at}");
             assert!(!sky_is_supported(at));
