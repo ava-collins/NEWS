@@ -90,15 +90,19 @@ pub struct Sky {
 
 /// The sky for `observer` at `at`.
 ///
-/// The supported range is narrower than the engine's by [`MARGIN_DAYS`] at each end
-/// ([`sky_is_supported`], not `is_supported`). Sunrise and sunset are looked up
-/// for the dates either side of the local one (the following sunrise bounds the
-/// night hours; the previous window serves pre-dawn instants), and those
-/// lookups reach past `at` by a day, and the sunrise search samples about two days past
-/// its window. Without the margin an instant the engine
-/// accepts would fail inside a neighbouring-day lookup with a `Backend` error
-/// instead of a clean `OutOfRange`, and a caller choosing between a client
-/// error and a server error from `sky_is_supported` would choose wrongly.
+/// The supported range is narrower than the engine's by [`MARGIN_DAYS`] at each
+/// end: use [`sky_is_supported`], not `is_supported`. Sunrise and sunset are
+/// looked up for the dates either side of the local one (the following sunrise
+/// bounds the night hours; the previous window serves pre-dawn instants). Those
+/// lookups reach about a day out, and the sunrise search then samples about
+/// two days beyond its own window; the margin is three days, with slack.
+///
+/// Without the margin, an instant the engine accepts can make a neighbouring-day
+/// lookup leave the engine's range. That leaks an `OutOfRange` carrying the
+/// *lookup's* instant, not the caller's (or, at some instants, succeeds). A
+/// caller branching on the error would be told about an instant it never asked
+/// about. `sky_at` instead returns `OutOfRange(at)` with the caller's instant,
+/// which is what a server should branch on.
 /// Do not simplify this back to the engine's range.
 ///
 /// # Errors
@@ -398,6 +402,8 @@ mod tests {
 
     #[test]
     fn domain_range_is_inside_the_engines_and_refuses_cleanly() {
+        // Deliberately a literal, not `MARGIN_DAYS`: if someone changes the
+        // constant, this test must fail so the change is a conscious one.
         let margin = Duration::days(3);
         let second = Duration::seconds(1);
         assert_eq!(SKY_SUPPORTED_FROM, SUPPORTED_FROM + margin);
