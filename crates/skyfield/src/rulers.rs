@@ -55,21 +55,24 @@ pub fn day_ruler(local_date: NaiveDate) -> Body {
 /// sunrise to sunset, then twelve equal parts of sunset to `next_sunrise`.
 ///
 /// The day and night hours differ in length, which is the point. Empty for
-/// polar days and nights, and when a normal day has no `next_sunrise`.
+/// polar days and nights. A normal day with no `next_sunrise` (the following
+/// day is polar) yields only its twelve diurnal hours.
 pub fn planetary_hours(
     day: &DayLength,
     next_sunrise: Option<DateTime<Utc>>,
     day_ruler: Body,
 ) -> Vec<PlanetaryHour> {
-    let (DayLength::Normal { sunrise, sunset }, Some(next_sunrise)) = (day, next_sunrise) else {
+    let DayLength::Normal { sunrise, sunset } = day else {
         return Vec::new();
     };
     // Every boundary is computed once from a UTC span and shared by the hour
     // ending and the hour beginning there, so tiling holds by construction.
-    let boundaries: Vec<DateTime<Utc>> = (0..=12)
-        .map(|i| split(*sunrise, *sunset, i))
-        .chain((1..=12).map(|i| split(*sunset, next_sunrise, i)))
-        .collect();
+    // Without a next sunrise only the daylight hours are determined.
+    let mut boundaries: Vec<DateTime<Utc>> =
+        (0..=12).map(|i| split(*sunrise, *sunset, i)).collect();
+    if let Some(next_sunrise) = next_sunrise {
+        boundaries.extend((1..=12).map(|i| split(*sunset, next_sunrise, i)));
+    }
     let first = CHALDEAN.iter().position(|b| *b == day_ruler).unwrap_or(0);
     boundaries
         .windows(2)
@@ -120,12 +123,11 @@ mod tests {
         utc(2026, 11, 13, 11, 31)
     }
 
-    /// New York, 2026-03-08, the US spring-forward day. The local day is 23
-    /// hours long (05:00Z to 04:00Z next day); sunrise and sunset are UTC instants.
-    fn spring_forward_day() -> DayLength {
+    /// Roughly ten hours of daylight and fourteen of dark.
+    fn short_winter_day() -> DayLength {
         DayLength::Normal {
-            sunrise: utc(2026, 3, 8, 11, 7),
-            sunset: utc(2026, 3, 8, 22, 48),
+            sunrise: utc(2026, 11, 12, 11, 30),
+            sunset: utc(2026, 11, 12, 21, 30),
         }
     }
 
@@ -155,16 +157,26 @@ mod tests {
     }
 
     #[test]
-    fn hours_tile_the_day_without_gaps_across_a_dst_transition() {
-        let hours = planetary_hours(
-            &spring_forward_day(),
-            Some(utc(2026, 3, 9, 11, 5)),
-            day_ruler(date(2026, 3, 8)),
-        );
+    fn hours_tile_the_day_without_gaps_or_overlaps() {
+        // Not a DST test: this function takes UTC instants, so a local-time
+        // transition cannot reach it. That is the point of the UTC-internal
+        // design. Real DST coverage belongs in Task 6, where a local date is
+        // converted to UTC.
+        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
         for pair in hours.windows(2) {
             assert_eq!(pair[0].end, pair[1].start, "gap or overlap between hours");
         }
         assert_eq!(hours.len(), 24);
+    }
+
+    #[test]
+    fn a_normal_day_without_a_next_sunrise_still_yields_its_daylight_hours() {
+        // Task 6 passes None when the following day is polar. The twelve
+        // diurnal hours are fully determined by this day's own sunrise and
+        // sunset, so discarding them would lose real information.
+        let hours = planetary_hours(&normal_day(), None, Body::Jupiter);
+        assert_eq!(hours.len(), 12);
+        assert!(hours.iter().all(|h| !h.nocturnal));
     }
 
     #[test]
@@ -174,14 +186,19 @@ mod tests {
     }
 
     #[test]
-    fn day_and_night_hours_differ_in_length() {
-        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
-        let day = hours[0].end - hours[0].start;
-        let night = hours[12].end - hours[12].start;
-        assert!(night > day + Duration::minutes(10));
-        assert!(!hours[11].nocturnal && hours[12].nocturnal);
-        assert_eq!(hours[0].start, utc(2026, 11, 12, 11, 30));
-        assert_eq!(hours[12].start, utc(2026, 11, 12, 21, 45));
+    fn diurnal_and_nocturnal_hours_have_different_lengths() {
+        // ~10h of daylight and ~14h of dark give ~50-minute and ~70-minute
+        // hours. An implementation splitting the whole 24 hours evenly would
+        // pass every other test in this module.
+        let hours = planetary_hours(&short_winter_day(), Some(next_sunrise()), Body::Jupiter);
+        let diurnal = hours[0].end - hours[0].start;
+        let nocturnal = hours[12].end - hours[12].start;
+        assert!(!hours[0].nocturnal && hours[12].nocturnal);
+        assert!(
+            (nocturnal - diurnal).num_minutes().abs() > 10,
+            "expected markedly unequal hours, got {diurnal} and {nocturnal}"
+        );
+        assert_eq!(hours[12].start, utc(2026, 11, 12, 21, 30));
         assert_eq!(hours[23].end, next_sunrise());
     }
 
