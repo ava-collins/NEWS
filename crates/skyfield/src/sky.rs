@@ -63,7 +63,16 @@ pub fn sky_at(
 ) -> Result<Sky, EphemerisError> {
     let local_time = at.with_timezone(&observer.timezone);
     let local_date = local_time.date_naive();
-    let (day, hours) = hours_for(eph, &observer, local_date)?;
+    let (day, mut hours) = hours_for(eph, &observer, local_date)?;
+    // A planetary-hour day runs sunrise to sunrise, so before dawn the instant
+    // belongs to the window opened at the previous date's sunrise. If that
+    // date was polar it has no hours, and there is honestly no current hour.
+    if matches!(day, DayLength::Normal { sunrise, .. } if at < sunrise) {
+        let previous = local_date
+            .pred_opt()
+            .ok_or_else(|| EphemerisError::Backend("date out of calendar range".into()))?;
+        hours = hours_for(eph, &observer, previous)?.1;
+    }
     let ruler = day_ruler(local_date);
 
     Ok(Sky {
@@ -284,6 +293,45 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(),
             &[utc(2026, 11, 1, 17, 0), utc(2026, 11, 2, 3, 0)],
         );
+    }
+
+    #[test]
+    fn pre_dawn_instant_has_an_hour_from_the_previous_sunrise() {
+        // 02:00 EST on 2026-11-12, about four and a half hours before sunrise.
+        let at = utc(2026, 11, 12, 7, 0);
+        let sky = sky_at(&Siderust, &Moieties::embedded(), nyc(), at).unwrap();
+        let hour = sky.current_hour.expect("a pre-dawn hour");
+        assert!(hour.nocturnal);
+        assert!(hour.start <= at && at < hour.end);
+        assert_eq!(
+            sky.local_time.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 11, 12).unwrap()
+        );
+        assert_eq!(sky.day_ruler, Body::Jupiter, "ruler stays calendrical");
+        // Seeded by Wednesday (Mercury): Chaldean order from Mercury, not Jupiter.
+        let chaldean = [
+            Body::Saturn,
+            Body::Jupiter,
+            Body::Mars,
+            Body::Sun,
+            Body::Venus,
+            Body::Mercury,
+            Body::Moon,
+        ];
+        assert_eq!(hour.ruler, chaldean[(5 + usize::from(hour.index)) % 7]);
+    }
+
+    #[test]
+    fn pre_dawn_after_a_polar_day_has_no_hour() {
+        // Longyearbyen 2026-02-15, 02:00 local: the first date with a sunrise
+        // after the polar night, so the previous date has no sunrise to open at.
+        let at = utc(2026, 2, 15, 1, 0);
+        let sky = sky_at(&Siderust, &Moieties::embedded(), longyearbyen(), at).unwrap();
+        assert!(
+            matches!(sky.day, DayLength::Normal { .. }),
+            "today has a sunrise"
+        );
+        assert!(sky.current_hour.is_none());
     }
 
     #[test]
