@@ -568,7 +568,10 @@ mod tests {
     //
     // The bound matters because no theory here reports its own validity: past
     // 2099 the Pluto series extrapolates and returns a plausible wrong answer.
-    // These tests pin the boundary on every method of the trait.
+    // These tests pin the boundary on `position`, `altitude`,
+    // `altitude_crossings` and `moon_illumination`;
+    // `longitude_refuses_the_instants_position_refuses`, further down, pins it on
+    // the fifth method.
 
     use crate::engine::{is_supported, SUPPORTED_FROM, SUPPORTED_UNTIL};
     use chrono::TimeDelta;

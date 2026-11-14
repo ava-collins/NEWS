@@ -162,12 +162,18 @@ pub fn pair_orb_for(m: &Moieties, a: Body, b: Body, aspect: Aspect) -> f64 {
 
 /// Every aspect in force at `at`.
 ///
-/// An aspect is in force if it perfects within `window_hours` of `at`, **or**
-/// if the pair is within its orb right now, the orb itself counting as within.
-/// The two filters answer different
-/// questions and neither subsumes the other: the window says what lands today,
-/// while the orb admits a slow pair sitting a degree from exact whose moment
-/// falls next week and which is doing its work either way.
+/// `window_hours` is the **total width** of the window, centred on `at`: 24
+/// means the twelve hours either side, not twenty-four either side. The name
+/// alone does not say so, which is why this paragraph does.
+///
+/// An aspect is in force if it perfects inside that window, **or** if the pair
+/// is within its orb right now, the orb itself counting as within. The two
+/// filters answer different questions and neither subsumes the other: the
+/// window says what lands today, while the orb admits a slow pair sitting a
+/// degree from exact whose moment falls next week and which is doing its work
+/// either way. So an aspect perfecting eighteen hours out falls outside a
+/// 24-hour window and is still reported if it is tight — which is what makes
+/// the narrow window safe.
 ///
 /// Rows are ordered by band, then by when they perfect, so that the prominent
 /// register comes first and the Moon's traffic after it. Strict chronological
@@ -285,22 +291,24 @@ fn positions_at(
         .collect()
 }
 
-/// The instants the window is sampled at: every [`GRID_STEP_MINUTES`] from
-/// `window_hours` before `at` to `window_hours` after it, with the far end
-/// included even when the span is not a whole number of steps.
+/// The instants the window is sampled at: every [`GRID_STEP_MINUTES`] across a
+/// window `window_hours` wide centred on `at` — so half of it either side —
+/// with the far end included even when the span is not a whole number of
+/// steps. An odd `window_hours` splits exactly, since the half is taken in
+/// minutes.
 ///
 /// Clamped to the supported range at both ends. The grid runs past `at`, so a
 /// window near the upper bound would otherwise ask the engine for instants it
 /// refuses — and [`SUPPORTED_UNTIL`] is exclusive, hence the second off it.
 fn grid_instants(at: DateTime<Utc>, window_hours: i64) -> Vec<DateTime<Utc>> {
-    let window = Duration::try_hours(window_hours.max(0))
+    let half = Duration::try_minutes(window_hours.max(0).saturating_mul(30))
         .unwrap_or_else(|| SUPPORTED_UNTIL - SUPPORTED_FROM);
     let from = at
-        .checked_sub_signed(window)
+        .checked_sub_signed(half)
         .unwrap_or(SUPPORTED_FROM)
         .max(SUPPORTED_FROM);
     let to = at
-        .checked_add_signed(window)
+        .checked_add_signed(half)
         .unwrap_or(SUPPORTED_UNTIL)
         .min(SUPPORTED_UNTIL - Duration::seconds(1));
 
@@ -494,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn both_roots_either_side_of_a_turning_point_are_found() {
+    fn bracketed_roots_finds_both_sides_of_a_turning_point() {
         // The retrograde case in miniature: the orb function turns around
         // inside the window, so it is negative at both ends and positive in
         // the middle. A single bisection bracketed on the window's endpoints
@@ -562,23 +570,36 @@ mod tests {
     #[test]
     fn a_window_running_past_either_end_of_coverage_is_clamped() {
         // The grid extends both ways from `at`, so a window at either bound
-        // would otherwise ask the engine for instants it refuses. A one-hour
-        // window is enough to overshoot from half an hour inside.
+        // would otherwise ask the engine for instants it refuses. A two-hour
+        // window reaches an hour either side, enough to overshoot from half an
+        // hour inside.
         for at in [
             SUPPORTED_FROM + Duration::minutes(30),
             SUPPORTED_UNTIL - Duration::minutes(30),
         ] {
             assert!(
-                aspects_for(&Siderust, &Moieties::embedded(), at, 1).is_ok(),
+                aspects_for(&Siderust, &Moieties::embedded(), at, 2).is_ok(),
                 "{at} should be answerable with the window clamped"
             );
+            assert!(
+                grid_instants(at, 2).iter().all(|i| is_supported(*i)),
+                "{at} put an unsupported instant on the grid"
+            );
         }
-        assert!(grid_instants(SUPPORTED_UNTIL - Duration::minutes(30), 1)
-            .iter()
-            .all(|instant| is_supported(*instant)));
-        assert!(grid_instants(SUPPORTED_FROM + Duration::minutes(30), 1)
-            .iter()
-            .all(|instant| is_supported(*instant)));
+    }
+
+    #[test]
+    fn the_window_is_a_total_width_centred_on_the_instant() {
+        // 24 means the twelve hours either side. Both ends are sampled, and
+        // half of an odd width still splits exactly.
+        let at = utc(2026, 11, 12, 17, 35);
+        let grid = grid_instants(at, 24);
+        assert_eq!(*grid.first().unwrap(), at - Duration::hours(12));
+        assert_eq!(*grid.last().unwrap(), at + Duration::hours(12));
+        assert_eq!(grid.len(), 24 * 60 / GRID_STEP_MINUTES as usize + 1);
+        let odd = grid_instants(at, 1);
+        assert_eq!(*odd.first().unwrap(), at - Duration::minutes(30));
+        assert_eq!(*odd.last().unwrap(), at + Duration::minutes(30));
     }
 
     #[test]

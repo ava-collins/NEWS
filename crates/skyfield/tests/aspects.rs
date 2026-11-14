@@ -28,11 +28,22 @@ fn events_today() -> &'static [AspectEvent] {
     EVENTS.get_or_init(|| aspects_for(&Siderust, &Moieties::embedded(), today(), 24).unwrap())
 }
 
+/// Not a test of the root-finder, whatever the date suggests — see
+/// `a_perfection_on_the_near_side_of_a_station_is_not_missed` for that. This
+/// only checks that a real retrograde instant gives a coherent, non-empty
+/// result: Mercury is in the register, and no pair and angle appears twice.
+///
+/// The uniqueness assertion is worth little on its own, and saying so is the
+/// point of this comment: [`AspectEvent`] carries a single `exact`, so one row
+/// per `(a, b, aspect)` holds by construction for any root-finder at all. Nor
+/// does the date exercise the hazard — the window around 2026-03-05 holds
+/// eight single crossings and no double ones.
 #[test]
-fn finds_each_perfection_exactly_once_while_mercury_is_retrograde() {
-    // Mercury is retrograde on 2026-03-05 (it stations ~02-26), so separation
-    // is non-monotonic near the station and a naive bisection miscounts roots.
+fn mercury_retrograde_smoke_test() {
+    // Mercury stations retrograde on 2026-02-26 (longitude_speed goes +0.129
+    // deg/day on the 25th to -0.035 on the 26th), so it is retrograde here.
     let events = aspects_for(&Siderust, &Moieties::embedded(), utc(2026, 3, 5, 12, 0), 24).unwrap();
+    assert!(!events.is_empty());
     let mut seen = HashSet::new();
     for e in events.iter().filter(|e| e.exact.is_some()) {
         assert!(
@@ -114,6 +125,14 @@ fn every_reported_perfection_really_is_one() {
 /// both ends of the window* and positive in the middle, so a bisection
 /// bracketed on the window's endpoints finds no sign change and reports no
 /// perfection at all. Everything else is parked where it makes no aspect.
+///
+/// Do not replace this with a real-ephemeris retrograde date. An earlier draft
+/// of the plan asserted "each perfection appears exactly once" on 2026-03-05;
+/// that test was proven non-discriminating by fault injection — naive
+/// bisection passes it — and that date turns out to hold no double crossing to
+/// find. A planet retraces about three hundredths of a degree in the day
+/// around its station, so a real date on which an aspect angle falls inside
+/// that arc is a needle in a haystack. A fixture is the only way to test this.
 struct Station;
 
 /// The instant [`Station`] is built around.
@@ -177,7 +196,8 @@ impl Ephemeris for Station {
 #[test]
 fn a_perfection_on_the_near_side_of_a_station_is_not_missed() {
     let centre = station_centre();
-    let window = Duration::hours(24);
+    // `window_hours` is a total width, so 24 reaches twelve hours either side.
+    let window = Duration::hours(12);
     let orb_at = |t: DateTime<Utc>| {
         Station::longitude(Body::Mercury, t) - Station::longitude(Body::Saturn, t) - 90.0
     };
@@ -211,24 +231,21 @@ fn a_perfection_on_the_near_side_of_a_station_is_not_missed() {
 
 /// This sits on the server-rendered first paint, which is the whole point of
 /// the design, and the handler pays a cold start and a round trip on top of
-/// it. The design budget is 100 ms; the bound asserted here is looser, and
-/// what it is really guarding is a regression of the order of the 523 ms the
-/// first draft cost. See the task 5 report for the measurement.
+/// it. The design budget is 100 ms and the measurement is inside it; the bound
+/// asserted here is looser than the budget so that a loaded machine does not
+/// fail the suite, and what it really guards against is a regression of the
+/// order of the 523 ms the first draft cost. See the task 5 report.
 #[test]
 #[ignore = "timing; run with: cargo test --release -p skyfield --test aspects -- --ignored --nocapture"]
 fn aspects_for_a_day_stays_inside_the_first_paint_budget() {
     let m = Moieties::embedded();
     aspects_for(&Siderust, &m, today(), 24).unwrap();
-    for window_hours in [24, 12] {
-        let runs = 5;
-        let start = std::time::Instant::now();
-        for i in 0..runs {
-            aspects_for(&Siderust, &m, today() + Duration::minutes(i), window_hours).unwrap();
-        }
-        let each = start.elapsed() / runs as u32;
-        println!("aspects_for(window_hours = {window_hours}): {each:?} per call");
-        if window_hours == 24 {
-            assert!(each < std::time::Duration::from_millis(250), "{each:?}");
-        }
+    let runs = 5;
+    let start = std::time::Instant::now();
+    for i in 0..runs {
+        aspects_for(&Siderust, &m, today() + Duration::minutes(i), 24).unwrap();
     }
+    let each = start.elapsed() / runs as u32;
+    println!("aspects_for(window_hours = 24): {each:?} per call");
+    assert!(each < std::time::Duration::from_millis(200), "{each:?}");
 }

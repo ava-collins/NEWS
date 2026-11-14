@@ -68,7 +68,7 @@ pub const SUPPORTED_FROM: DateTime<Utc> = unix_instant(-283_996_800);
 /// worse, reintroducing the panic.
 ///
 /// Positions alone would reach to 2099 and lunar illumination further still,
-/// since neither needs UT1. The contract is one range for all four methods
+/// since neither needs UT1. The contract is one range for all five methods
 /// because `Sky` calls positions and altitudes together, which makes the
 /// intersection the only range a caller can actually rely on.
 pub const SUPPORTED_UNTIL: DateTime<Utc> = unix_instant(2_009_145_600);
