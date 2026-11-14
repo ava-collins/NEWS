@@ -18,5 +18,5 @@ pub use engine::{
 };
 pub use events::{moon_phase, solar_day, DayLength, MoonPhase, PhaseName};
 pub use rulers::{current_hour, day_ruler, planetary_hours, PlanetaryHour};
-pub use sky::{sky_at, Observer, Sky};
+pub use sky::{sky_at, sky_is_supported, Observer, Sky, SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL};
 pub use zodiac::{to_zodiac, Sign, ZodiacPosition};

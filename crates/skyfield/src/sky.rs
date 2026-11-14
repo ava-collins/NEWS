@@ -7,8 +7,27 @@ use serde::Serialize;
 use crate::{
     aspects_for, current_hour, day_ruler, moon_phase, planetary_hours, solar_day, to_zodiac,
     AspectEvent, Body, DayLength, Ephemeris, EphemerisError, Moieties, MoonPhase, PlanetaryHour,
-    ZodiacPosition,
+    ZodiacPosition, SUPPORTED_FROM, SUPPORTED_UNTIL,
 };
+
+/// First instant [`sky_at`] answers for: one day inside the engine's start.
+pub const SKY_SUPPORTED_FROM: DateTime<Utc> = shifted(SUPPORTED_FROM, 1);
+/// First instant [`sky_at`] refuses at the end: two days inside the engine's
+/// end, because the following date's sunrise search samples about two days
+/// past `at` (measured: 36 hours inside still fails, 48 succeeds).
+pub const SKY_SUPPORTED_UNTIL: DateTime<Utc> = shifted(SUPPORTED_UNTIL, -2);
+
+const fn shifted(bound: DateTime<Utc>, days: i64) -> DateTime<Utc> {
+    match DateTime::from_timestamp(bound.timestamp() + days * 86_400, 0) {
+        Some(instant) => instant,
+        None => panic!("shifted bound is a representable instant"),
+    }
+}
+
+/// Whether [`sky_at`] can answer for `at`: `[SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL)`.
+pub fn sky_is_supported(at: DateTime<Utc>) -> bool {
+    (SKY_SUPPORTED_FROM..SKY_SUPPORTED_UNTIL).contains(&at)
+}
 
 /// Total width, centred on the instant, of the window aspects are drawn from.
 const ASPECT_WINDOW_HOURS: i64 = 24;
@@ -51,16 +70,30 @@ pub struct Sky {
 
 /// The sky for `observer` at `at`.
 ///
+/// The supported range is narrower than the engine's: a day at the start, two days at the end
+/// ([`sky_is_supported`], not `is_supported`). Sunrise and sunset are looked up
+/// for the dates either side of the local one (the following sunrise bounds the
+/// night hours; the previous window serves pre-dawn instants), and those
+/// lookups reach past `at` by a day, and the sunrise search samples about two days past
+/// its window. Without the margin an instant the engine
+/// accepts would fail inside a neighbouring-day lookup with a `Backend` error
+/// instead of a clean `OutOfRange`, and a caller choosing between a client
+/// error and a server error from `sky_is_supported` would choose wrongly.
+/// Do not simplify this back to the engine's range.
+///
 /// # Errors
 ///
-/// Propagates [`EphemerisError`], notably `OutOfRange` outside the supported
-/// range.
+/// [`EphemerisError::OutOfRange`] when `at` is outside [`sky_is_supported`];
+/// otherwise propagates the engine's errors.
 pub fn sky_at(
     eph: &impl Ephemeris,
     m: &Moieties,
     observer: Observer,
     at: DateTime<Utc>,
 ) -> Result<Sky, EphemerisError> {
+    if !sky_is_supported(at) {
+        return Err(EphemerisError::OutOfRange(at));
+    }
     let local_time = at.with_timezone(&observer.timezone);
     let local_date = local_time.date_naive();
     let (day, mut hours) = hours_for(eph, &observer, local_date)?;
@@ -119,8 +152,8 @@ fn hours_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Siderust, Sign};
-    use chrono::TimeZone;
+    use crate::{is_supported, Siderust, Sign};
+    use chrono::{Duration, TimeZone};
     use chrono_tz::America::New_York;
 
     fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
@@ -322,7 +355,12 @@ mod tests {
     }
 
     #[test]
-    fn pre_dawn_after_a_polar_day_has_no_hour() {
+    fn pre_dawn_after_polar_night_has_no_hour() {
+        // NOT A GUARD. This passes under the naive implementation too: with no
+        // previous-window fallback, today's hours start at sunrise, after `at`,
+        // so the answer is None either way. Retained as documentation of the
+        // polar behaviour only; a fault that removes the polar handling
+        // survives it.
         // Longyearbyen 2026-02-15, 02:00 local: the first date with a sunrise
         // after the polar night, so the previous date has no sunrise to open at.
         let at = utc(2026, 2, 15, 1, 0);
@@ -332,6 +370,39 @@ mod tests {
             "today has a sunrise"
         );
         assert!(sky.current_hour.is_none());
+    }
+
+    fn range_error(at: DateTime<Utc>) -> Result<Sky, EphemerisError> {
+        sky_at(&Siderust, &Moieties::embedded(), nyc(), at)
+    }
+
+    #[test]
+    fn domain_range_is_inside_the_engines_and_refuses_cleanly() {
+        let day = Duration::days(1);
+        let second = Duration::seconds(1);
+        assert_eq!(SKY_SUPPORTED_FROM, SUPPORTED_FROM + day);
+        assert_eq!(SKY_SUPPORTED_UNTIL, SUPPORTED_UNTIL - day * 2);
+
+        assert!(range_error(SKY_SUPPORTED_FROM).is_ok());
+        assert!(range_error(SKY_SUPPORTED_UNTIL - second).is_ok());
+        // The zones where the local date differs most from the UTC one.
+        let east = Observer {
+            timezone: chrono_tz::Pacific::Kiritimati,
+            ..nyc()
+        };
+        let west = Observer {
+            timezone: chrono_tz::Pacific::Pago_Pago,
+            ..nyc()
+        };
+        let m = Moieties::embedded();
+        assert!(sky_at(&Siderust, &m, east, SKY_SUPPORTED_UNTIL - second).is_ok());
+        assert!(sky_at(&Siderust, &m, west, SKY_SUPPORTED_FROM).is_ok());
+        // Outside the domain range but inside the engine's: a clean refusal.
+        for at in [SKY_SUPPORTED_FROM - second, SKY_SUPPORTED_UNTIL] {
+            assert!(is_supported(at), "the engine would accept {at}");
+            assert!(!sky_is_supported(at));
+            assert_eq!(range_error(at).unwrap_err(), EphemerisError::OutOfRange(at));
+        }
     }
 
     #[test]
