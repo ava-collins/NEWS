@@ -8,9 +8,13 @@ use chrono_tz as _;
 
 pub mod bodies;
 pub mod engine;
+pub mod events;
+pub mod zodiac;
 
 pub use bodies::{Body, Moieties, MoietiesError};
 pub use engine::{
     is_supported, EclipticPosition, Ephemeris, EphemerisError, Siderust, SUPPORTED_FROM,
     SUPPORTED_UNTIL,
 };
+pub use events::{moon_phase, solar_day, DayLength, MoonPhase, PhaseName};
+pub use zodiac::{to_zodiac, Sign, ZodiacPosition};
