@@ -41,8 +41,9 @@ pub struct Palette {
     pub rule: Rgb,
 }
 
-/// Sunrise on the refraction-adjusted horizon, as the sunrise time uses.
-const SUNRISE: f64 = -0.833;
+/// Sunrise on the refraction-adjusted horizon, the same constant the sunrise
+/// time uses, so the two cannot disagree about when the sun is up.
+const SUNRISE: f64 = skyfield::SUNRISE_ALTITUDE_DEGREES;
 
 /// (altitude, stops). Below the first and above the last, the palette holds.
 /// The sunrise anchor is deliberately near the luminance where white and black
@@ -277,9 +278,9 @@ fn palette_checked(solar_altitude_degrees: f64) -> (Palette, bool) {
     };
     let mut stops = interpolated_stops(alt);
 
-    // Dark text on a bright sky, light text on a dark one.
-    let mean_y = stops.iter().map(|&s| luminance(s)).sum::<f64>() / 5.0;
-    let dark_text = mean_y >= 0.179;
+    // Whichever extreme scores better against the sky sets the polarity, so a
+    // stop is moved only when even the better one fails.
+    let dark_text = best_extreme(&stops) == Rgb::hex(0x000000);
     let (base_l, extreme_l) = if dark_text { (0.25, 0.0) } else { (0.95, 1.0) };
     let neutral = |l: f64| Lab { l, a: 0.0, b: 0.0 };
 
@@ -459,6 +460,51 @@ mod tests {
                 assert!(contrast_ratio(p.text, stop) >= 4.5);
             }
         }
+    }
+
+    #[test]
+    fn contrast_ratio_weights_channels_correctly() {
+        // Greys cannot detect swapped channel weights; pure red and blue can.
+        let white = Rgb::hex(0xffffff);
+        let red = contrast_ratio(Rgb::hex(0xff0000), white);
+        let blue = contrast_ratio(Rgb::hex(0x0000ff), white);
+        let green = contrast_ratio(Rgb::hex(0x00ff00), white);
+        assert!((red - 3.998).abs() < 0.005, "red {red}");
+        assert!((blue - 8.592).abs() < 0.005, "blue {blue}");
+        assert!((green - 1.372).abs() < 0.005, "green {green}");
+    }
+
+    #[test]
+    fn best_extreme_picks_the_side_that_reads_better() {
+        let dark = [Rgb::hex(0x04060f); 5];
+        let light = [Rgb::hex(0xdbe9f5); 5];
+        assert_eq!(best_extreme(&dark), Rgb::hex(0xffffff));
+        assert_eq!(best_extreme(&light), Rgb::hex(0x000000));
+    }
+
+    #[test]
+    fn push_text_gives_up_when_the_floor_is_unreachable() {
+        let mid = [Rgb::hex(0x767676); 5];
+        let start = Lab {
+            l: 0.5,
+            a: 0.0,
+            b: 0.0,
+        };
+        assert_eq!(push_text(start, 0.0, &mid, 21.0), None);
+        // and succeeds when it can
+        let dark = [Rgb::hex(0x04060f); 5];
+        let got = push_text(
+            Lab {
+                l: 0.5,
+                a: 0.0,
+                b: 0.0,
+            },
+            1.0,
+            &dark,
+            AA,
+        )
+        .unwrap();
+        assert!(min_contrast(got, &dark) >= AA);
     }
 
     #[test]

@@ -22,8 +22,9 @@ use crate::bodies::Body;
 use crate::engine::{Ephemeris, EphemerisError, SUPPORTED_FROM, SUPPORTED_UNTIL};
 
 /// Altitude of the Sun's centre at sunrise and sunset: the Sun's semi-diameter
-/// plus standard atmospheric refraction at the horizon.
-const SUNRISE_ALTITUDE_DEGREES: f64 = -0.833;
+/// plus standard atmospheric refraction at the horizon. Shared with the
+/// palette, so the page's daylight colours and the sunrise time agree.
+pub const SUNRISE_ALTITUDE_DEGREES: f64 = -0.833;
 
 /// Crossings closer than this are one crossing reported twice. The engine
 /// refines roots to microseconds, so a genuine pair this close would be a Sun
