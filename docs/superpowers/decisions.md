@@ -106,3 +106,11 @@ between tasks.
 - **R15 — CI has never run.** No remote exists. The first push is the real test.
 - **R23 — transitive licence audit** of the `siderust` dependency tree, before any release.
 - **R30 — the Moon altitude defect**, before the v2 star map.
+
+### Smaller, from the final review
+
+- The 200 ms latency budget only runs in a release build; CI enforces the 5 s debug bound, which would not catch a 2× slowdown. One scoped `--release` step closes it.
+- `web/src/__fixtures__/page.html` is stale against the current markup. No test reads the stale parts; regenerating it needs four Clock expectations rewritten.
+- By day the quiet tier is purely typographic — `muted` equals `text` at 195 of 361 altitudes. The 11.5px uppercase column headers deserve a look on a real phone.
+- `og:url` and the canonical link stay absent until `SKY_BASE_URL` is set at deploy time. Intentional, but it means link previews are incomplete until then.
+- The register's prominent band carries eight-plus slow aspects at once, all in orb for months, so the day's actual news is hard to pick out. The orbs are configuration and tunable without a rebuild; sorting aspects that perfect today to the top would also work.
