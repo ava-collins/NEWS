@@ -29,7 +29,10 @@ export const VIEWER_LOCATION_HEADERS = [
 
 /**
  * The cell header the edge function derives (see edge/round-viewer-location.js)
- * and the document cache keys on in place of the raw coordinates.
+ * and the document cache keys on in place of the raw coordinates. The handler
+ * recomputes the cell and answers `no-store` when this header is absent or
+ * disagrees, so a function that cannot see the coordinates costs cache hits,
+ * not correctness (crates/server/src/geo.rs, `edge_cell_agrees`).
  */
 export const CELL_HEADER = "x-sky-cell";
 

@@ -141,6 +141,43 @@ pub fn round_for_cache(lat: f64, lon: f64) -> (f64, f64) {
     (lat + 0.0, lon + 0.0)
 }
 
+/// The header the edge function derives from the viewer's coordinates: the
+/// 0.1 degree cell the document cache is keyed on, as `"lat,lon"`.
+pub const CELL_HEADER: &str = "x-sky-cell";
+
+/// Whether the cache key the edge computed can be trusted for this response.
+///
+/// CloudFront keys the document cache on [`CELL_HEADER`], which a separate
+/// edge function produces. If that function cannot see the coordinates, no
+/// cell is set and every visitor in a country shares one cache entry: the
+/// second visitor is served the first one's sky, silently. A cache keyed too
+/// coarsely is wrong, where one that never hits is merely wasteful, so the
+/// handler checks the edge's work against its own and the caller refuses to be
+/// cached when they differ.
+///
+/// `cell` is the handler's own [`round_for_cache`] result. A cell is expected
+/// exactly when the coordinates came from the headers; otherwise the response
+/// depends only on the country and time zone, which are in the key anyway, and
+/// the edge supplies none. Absent when expected, present when not, unparseable
+/// and different are all disagreements.
+pub fn edge_cell_agrees(headers: &HeaderMap, source: GeoSource, cell: (f64, f64)) -> bool {
+    let supplied = headers.get(CELL_HEADER).map(|v| {
+        v.to_str().ok().and_then(|s| {
+            let (lat, lon) = s.split_once(',')?;
+            Some((
+                lat.trim().parse::<f64>().ok()?,
+                lon.trim().parse::<f64>().ok()?,
+            ))
+        })
+    });
+    match (source, supplied) {
+        (GeoSource::Headers, Some(Some(got))) => got == cell,
+        (GeoSource::Headers, _) => false,
+        (_, None) => true,
+        (_, Some(_)) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,6 +542,86 @@ mod tests {
         ] {
             let once = round_for_cache(la, lo);
             assert_eq!(round_for_cache(once.0, once.1), once);
+        }
+    }
+
+    fn with_cell(v: &str) -> HeaderMap {
+        headers(&[("x-sky-cell", v)])
+    }
+
+    #[test]
+    fn a_matching_edge_cell_is_trusted() {
+        let cell = round_for_cache(40.7128, -74.0060);
+        assert!(edge_cell_agrees(
+            &with_cell("40.7,-74.0"),
+            GeoSource::Headers,
+            cell
+        ));
+        // The same cell written with padding, which parses to the same numbers.
+        assert!(edge_cell_agrees(
+            &with_cell(" 40.7 , -74.00 "),
+            GeoSource::Headers,
+            cell
+        ));
+    }
+
+    #[test]
+    fn an_absent_edge_cell_is_not_trusted_when_coordinates_were_used() {
+        let cell = round_for_cache(40.7128, -74.0060);
+        assert!(!edge_cell_agrees(
+            &HeaderMap::new(),
+            GeoSource::Headers,
+            cell
+        ));
+    }
+
+    #[test]
+    fn a_mismatched_edge_cell_is_not_trusted() {
+        let cell = round_for_cache(40.7128, -74.0060);
+        for bad in ["35.7,139.7", "40.7,-74.1", "40.8,-74.0", "-74.0,40.7"] {
+            assert!(
+                !edge_cell_agrees(&with_cell(bad), GeoSource::Headers, cell),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unparseable_edge_cell_is_not_trusted() {
+        let cell = round_for_cache(40.7128, -74.0060);
+        for bad in [
+            "",
+            "40.7",
+            "a,b",
+            "40.7,",
+            ",-74.0",
+            "40.7,-74.0,1",
+            "NaN,NaN",
+        ] {
+            assert!(
+                !edge_cell_agrees(&with_cell(bad), GeoSource::Headers, cell),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_antimeridian_cell_is_the_one_cell_on_both_sides() {
+        for lon in [179.97, -179.97, 180.0, -180.0] {
+            let cell = round_for_cache(0.0, lon);
+            assert!(
+                edge_cell_agrees(&with_cell("0.0,180.0"), GeoSource::Headers, cell),
+                "{lon}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_coordinates_no_cell_is_expected_and_one_is_a_disagreement() {
+        let cell = round_for_cache(51.4769, 0.0);
+        for source in [GeoSource::CountryCentroid, GeoSource::Default] {
+            assert!(edge_cell_agrees(&HeaderMap::new(), source, cell));
+            assert!(!edge_cell_agrees(&with_cell("51.5,0.0"), source, cell));
         }
     }
 }

@@ -101,12 +101,56 @@ async fn document_inlines_the_palette_and_the_sky_state() {
     assert!(body.contains("Jupiter") || body.contains("♃"));
 }
 
+fn with_cell(cell: &'static str) -> Vec<(&'static str, &'static str)> {
+    let mut h = nyc_headers();
+    h.push(("x-sky-cell", cell));
+    h
+}
+
+async fn cache_control(headers: &[(&str, &str)]) -> String {
+    let res = get("/", headers).await;
+    assert_eq!(res.status(), 200);
+    res.headers()["cache-control"].to_str().unwrap().to_owned()
+}
+
 #[tokio::test]
-async fn document_sets_a_short_cache_control_and_varies_on_location() {
-    let res = get("/", &nyc_headers()).await;
-    let cc = res.headers()["cache-control"].to_str().unwrap();
+async fn document_is_cached_for_a_minute_when_the_edge_cell_matches() {
+    let cc = cache_control(&with_cell("40.7,-74.0")).await;
     assert!(cc.contains("max-age=60"), "got {cc}");
     assert!(cc.contains("public"), "got {cc}");
+}
+
+// If the edge function cannot see the coordinates it sets no cell, and every
+// visitor in a country would share one cached page: the wrong sky, silently.
+#[tokio::test]
+async fn document_is_not_cached_when_the_edge_cell_is_absent() {
+    assert_eq!(cache_control(&nyc_headers()).await, "no-store");
+}
+
+#[tokio::test]
+async fn document_is_not_cached_when_the_edge_cell_disagrees() {
+    assert_eq!(cache_control(&with_cell("35.7,139.7")).await, "no-store");
+}
+
+#[tokio::test]
+async fn document_is_not_cached_when_the_edge_cell_is_unparseable() {
+    assert_eq!(cache_control(&with_cell("not,a-cell")).await, "no-store");
+    assert_eq!(cache_control(&with_cell("")).await, "no-store");
+}
+
+#[tokio::test]
+async fn a_request_with_no_location_at_all_is_still_cacheable() {
+    // The key (country, time zone) already says everything the page depends on.
+    let cc = cache_control(&[]).await;
+    assert!(cc.contains("max-age=60"), "got {cc}");
+}
+
+#[tokio::test]
+async fn a_stray_cell_without_coordinates_is_not_cached() {
+    assert_eq!(
+        cache_control(&[("x-sky-cell", "40.7,-74.0")]).await,
+        "no-store"
+    );
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ use skyfield::{
     sky_at, EphemerisError, Moieties, Siderust, SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL,
 };
 
-use crate::geo::{observer_from_headers, round_for_cache};
+use crate::geo::{edge_cell_agrees, observer_from_headers, round_for_cache};
 use crate::palette::palette_for;
 use crate::render::{self, Entry};
 
@@ -92,6 +92,12 @@ async fn document(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
     let (mut observer, geo_source) = observer_from_headers(&headers);
     (observer.latitude, observer.longitude) =
         round_for_cache(observer.latitude, observer.longitude);
+    // Cached only when the edge's cache key is the one we would have computed.
+    let cacheable = edge_cell_agrees(
+        &headers,
+        geo_source,
+        (observer.latitude, observer.longitude),
+    );
     let at = state.instant();
 
     // `sky_at` validates against the domain's range and reports the caller's
@@ -129,7 +135,11 @@ async fn document(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
             [
                 (
                     header::CACHE_CONTROL,
-                    HeaderValue::from_static("public, max-age=60"),
+                    HeaderValue::from_static(if cacheable {
+                        "public, max-age=60"
+                    } else {
+                        "no-store"
+                    }),
                 ),
                 (
                     header::CONTENT_TYPE,
