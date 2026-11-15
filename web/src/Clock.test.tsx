@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 const NOON = Date.parse("2026-11-15T12:56:45-05:00");
-const props = { initial: "Sunday 15 November 2026, 12:56", anchorMs: NOON, timeZone: "America/New_York" };
+const props = { initial: "Sunday 15 November 2026, 12:56", timeZone: "America/New_York" };
 
 describe("formatLocal", () => {
   test("reproduces the server's own text for the captured instant", () => {
@@ -52,10 +52,25 @@ describe("Clock", () => {
   });
 
   test("rolls the date over at midnight", () => {
-    vi.setSystemTime(NOON);
-    const { container } = render(<Clock {...props} anchorMs={Date.parse("2026-11-15T23:59:30-05:00")} initial="x" />);
+    vi.setSystemTime(Date.parse("2026-11-15T23:59:30-05:00"));
+    const { container } = render(<Clock {...props} initial="x" />);
     act(() => { vi.advanceTimersByTime(60_000); });
     expect(container.textContent).toBe("Monday 16 November 2026, 00:00");
+  });
+
+  test("reports the browser's time even when the server's text is stale", () => {
+    // A cached page: the server rendered 12:56, but it is now 12:57:50.
+    vi.setSystemTime(Date.parse("2026-11-15T12:57:50-05:00"));
+    const { container } = render(<Clock {...props} />);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(container.textContent).toBe("Sunday 15 November 2026, 12:57");
+  });
+
+  test("a stale page does not leave the clock behind for good", () => {
+    vi.setSystemTime(Date.parse("2026-11-15T13:30:00-05:00"));
+    const { container } = render(<Clock {...props} />);
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(container.textContent).toBe("Sunday 15 November 2026, 13:31");
   });
 
   test("fades the change when motion is allowed", () => {
@@ -95,6 +110,15 @@ describe("mount", () => {
     await mountFixture();
     await act(async () => { vi.advanceTimersByTime(10 * 60_000); });
     expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:08");
+  });
+
+  test("a page cached for minutes still shows the browser's time", async () => {
+    document.body.innerHTML = fixtureDoc().body.innerHTML; // rendered 12:58:29
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.setSystemTime(Date.parse("2026-11-15T13:03:10-05:00"));
+    await act(async () => { mount(document); });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:03");
   });
 
   test("touches nothing else on the page", async () => {

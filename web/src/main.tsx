@@ -15,13 +15,11 @@ export function mount(doc: Document): void {
     return;
   }
   if (!state) return;
-  const { local_time, observer } = state.sky;
   hydrateRoot(
     el,
     <Clock
       initial={el.textContent ?? ""}
-      anchorMs={Date.parse(local_time)}
-      timeZone={observer.timezone}
+      timeZone={state.sky.observer.timezone}
     />,
   );
 }

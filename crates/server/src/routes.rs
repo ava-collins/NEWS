@@ -37,7 +37,7 @@ impl AppState {
 
     /// State for the real clock, reading the environment once.
     pub fn from_env() -> Self {
-        let dist = std::env::var("WEB_DIST").unwrap_or_else(|_| "web/dist".into());
+        let dist = dist_dir();
         Self {
             moieties: moieties_from_env(std::env::var("SKY_MOIETIES_TOML").ok().as_deref()),
             entry: Entry::load(std::path::Path::new(&dist)),
@@ -67,8 +67,17 @@ pub fn moieties_from_env(raw: Option<&str>) -> Moieties {
 }
 
 /// The router for the real environment.
+///
+/// In production CloudFront serves `/assets/*` from S3 and never reaches this
+/// router; locally nothing does, so the built bundle is served from disk here.
 pub fn app() -> Router {
+    let assets = std::path::Path::new(&dist_dir()).join("assets");
     app_with(AppState::from_env())
+        .nest_service("/assets", tower_http::services::ServeDir::new(assets))
+}
+
+fn dist_dir() -> String {
+    std::env::var("WEB_DIST").unwrap_or_else(|_| "web/dist".into())
 }
 
 /// The router over explicit state.
