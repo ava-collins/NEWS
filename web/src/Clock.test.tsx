@@ -109,16 +109,16 @@ describe("mount", () => {
   test("then advances the server-rendered clock", async () => {
     await mountFixture();
     await act(async () => { vi.advanceTimersByTime(10 * 60_000); });
-    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:08");
+    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:17");
   });
 
   test("a page cached for minutes still shows the browser's time", async () => {
-    document.body.innerHTML = fixtureDoc().body.innerHTML; // rendered 12:58:29
+    document.body.innerHTML = fixtureDoc().body.innerHTML; // rendered 13:07:48
     vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.setSystemTime(Date.parse("2026-11-15T13:03:10-05:00"));
+    vi.setSystemTime(Date.parse("2026-11-15T13:12:10-05:00"));
     await act(async () => { mount(document); });
     await act(async () => { vi.advanceTimersByTime(1000); });
-    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:03");
+    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:12");
   });
 
   test("touches nothing else on the page", async () => {
@@ -140,6 +140,6 @@ describe("mount", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(async () => { mount(document); vi.advanceTimersByTime(10 * 60_000); });
     expect(errors).toHaveBeenCalled();
-    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 12:58");
+    expect(document.getElementById("sky-clock")!.textContent).toBe("Sunday 15 November 2026, 13:07");
   });
 });

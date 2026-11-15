@@ -42,6 +42,7 @@ th{color:var(--sky-muted)}
 .register thead{position:absolute;left:-999rem}
 .register tr{padding:.4rem 0;border-bottom:1px solid var(--sky-rule)}
 .register th,.register td{border:0;padding:0}
+.register td[data-label]::before{content:attr(data-label) ": ";color:var(--sky-muted)}
 }
 </style>
 <script type="module" src="{{ entry.script }}"></script>
@@ -66,33 +67,33 @@ th{color:var(--sky-muted)}
 <hr class="horizon">
 <p class="horizon-note"><span id="sky-clock"><span>{{ local_time }}</span></span> &middot; {{ place }}{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
 <section class="register">
-<table>
+<table role="table">
 <caption>Horizon</caption>
-<tbody>
+<tbody role="rowgroup">
 {%- for row in horizon_rows %}
-<tr><th scope="row">{{ row.0 }}</th><td>{{ row.1 }}</td></tr>
+<tr role="row"><th role="rowheader" scope="row">{{ row.0 }}</th><td role="cell">{{ row.1 }}</td></tr>
 {%- endfor %}
 </tbody>
 </table>
-<table>
+<table role="table">
 <caption>Aspects</caption>
-<thead><tr><th scope="col">Pair</th><th scope="col">Aspect</th><th scope="col">Orb</th><th scope="col">Exact</th></tr></thead>
-<tbody>
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Pair</th><th role="columnheader" scope="col">Aspect</th><th role="columnheader" scope="col">Orb</th><th role="columnheader" scope="col">Exact</th></tr></thead>
+<tbody role="rowgroup">
 {%- for a in prominent %}
-<tr><td>{{ a.pair }}</td><td>{{ a.aspect }}</td><td>{{ a.orb }}</td><td>{{ a.exact }}</td></tr>
+<tr role="row"><td role="cell" data-label="Pair">{{ a.pair }}</td><td role="cell" data-label="Aspect">{{ a.aspect }}</td><td role="cell" data-label="Orb">{{ a.orb }}</td><td role="cell" data-label="Exact">{{ a.exact }}</td></tr>
 {%- else %}
-<tr><td colspan="4">No slow-planet aspects within orb.</td></tr>
+<tr role="row"><td role="cell" colspan="4">No slow-planet aspects within orb.</td></tr>
 {%- endfor %}
 </tbody>
 </table>
-<table class="lunar">
+<table role="table" class="lunar">
 <caption>Moon, through the day</caption>
-<thead><tr><th scope="col">Pair</th><th scope="col">Aspect</th><th scope="col">Orb</th><th scope="col">Exact</th></tr></thead>
-<tbody>
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Pair</th><th role="columnheader" scope="col">Aspect</th><th role="columnheader" scope="col">Orb</th><th role="columnheader" scope="col">Exact</th></tr></thead>
+<tbody role="rowgroup">
 {%- for a in lunar %}
-<tr><td>{{ a.pair }}</td><td>{{ a.aspect }}</td><td>{{ a.orb }}</td><td>{{ a.exact }}</td></tr>
+<tr role="row"><td role="cell" data-label="Pair">{{ a.pair }}</td><td role="cell" data-label="Aspect">{{ a.aspect }}</td><td role="cell" data-label="Orb">{{ a.orb }}</td><td role="cell" data-label="Exact">{{ a.exact }}</td></tr>
 {%- else %}
-<tr><td colspan="4">No lunar aspects within orb.</td></tr>
+<tr role="row"><td role="cell" colspan="4">No lunar aspects within orb.</td></tr>
 {%- endfor %}
 </tbody>
 </table>
