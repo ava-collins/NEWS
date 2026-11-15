@@ -27,9 +27,7 @@ impl Rgb {
         }
     }
 
-    // The task's interface fixes `&self`; clippy prefers `self` for a Copy type.
-    #[allow(clippy::wrong_self_convention)]
-    pub fn to_hex(&self) -> String {
+    pub fn to_hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
 }
@@ -230,20 +228,48 @@ fn interpolated_stops(alt: f64) -> [Rgb; 5] {
     out
 }
 
-/// Pushes `start` toward `target` lightness in steps until it clears `floor`
-/// against every stop. Returns the last candidate if it never does.
-fn push_text(start: Lab, target_l: f64, stops: &[Rgb; 5], floor: f64) -> Rgb {
+/// Hard bound on every search loop below. The lightness range is 1.0 and the
+/// step 0.005, so a search heading the right way needs at most 200 steps; this
+/// runs on the request path, so a search that cannot finish must stop anyway.
+const MAX_STEPS: usize = 400;
+
+/// Pushes `start` toward `target_l` in steps until it clears `floor` against
+/// every stop. `None` if it never does within [`MAX_STEPS`].
+fn push_text(start: Lab, target_l: f64, stops: &[Rgb; 5], floor: f64) -> Option<Rgb> {
     let mut c = from_lab(start);
     let mut l = start.l;
     let step = if target_l > l { 0.005 } else { -0.005 };
-    while min_contrast(c, stops) < floor && (l - target_l).abs() > 0.005 {
+    for _ in 0..MAX_STEPS {
+        if min_contrast(c, stops) >= floor {
+            return Some(c);
+        }
+        if (l - target_l).abs() <= 0.005 {
+            break;
+        }
         l += step;
         c = from_lab(Lab { l, ..start });
     }
-    c
+    (min_contrast(c, stops) >= floor).then_some(c)
+}
+
+/// Pure black or pure white, whichever scores better against the stops.
+fn best_extreme(stops: &[Rgb; 5]) -> Rgb {
+    let (black, white) = (Rgb::hex(0x000000), Rgb::hex(0xffffff));
+    if min_contrast(black, stops) >= min_contrast(white, stops) {
+        black
+    } else {
+        white
+    }
 }
 
 pub fn palette_for(solar_altitude_degrees: f64) -> Palette {
+    palette_checked(solar_altitude_degrees).0
+}
+
+/// The palette, and whether any search hit its step cap and fell back. A true
+/// here means the search degenerated; the palette is still safe to use.
+fn palette_checked(solar_altitude_degrees: f64) -> (Palette, bool) {
+    let mut capped = false;
     let alt = if solar_altitude_degrees.is_nan() {
         0.0
     } else {
@@ -262,12 +288,21 @@ pub fn palette_for(solar_altitude_degrees: f64) -> Palette {
     let extreme = from_lab(neutral(extreme_l));
     for s in stops.iter_mut() {
         let mut lab = to_lab(*s);
+        let mut steps = 0;
         while contrast_ratio(extreme, *s) < AA {
+            if steps == MAX_STEPS {
+                capped = true;
+                break;
+            }
+            steps += 1;
             lab.l += if dark_text { 0.005 } else { -0.005 };
             *s = from_lab(lab);
         }
     }
-    let text = push_text(neutral(base_l), extreme_l, &stops, AA);
+    let text = push_text(neutral(base_l), extreme_l, &stops, AA).unwrap_or_else(|| {
+        capped = true;
+        best_extreme(&stops)
+    });
 
     let mean_l = stops.iter().map(|&s| to_lab(s).l).sum::<f64>() / 5.0;
     let text_lab = to_lab(text);
@@ -282,12 +317,13 @@ pub fn palette_for(solar_altitude_degrees: f64) -> Palette {
     }
     let rule = from_lab(mix(neutral(mean_l), text_lab, 0.25));
 
-    Palette {
+    let palette = Palette {
         stops,
         text,
         muted,
         rule,
-    }
+    };
+    (palette, capped)
 }
 
 #[cfg(test)]
@@ -391,6 +427,38 @@ mod tests {
     #[test]
     fn nan_altitude_does_not_panic() {
         let _ = palette_for(f64::NAN);
+    }
+
+    #[test]
+    fn no_search_hits_its_step_cap_across_the_sweep() {
+        let mut alt = -90.0;
+        while alt <= 90.0 {
+            assert!(!palette_checked(alt).1, "search degenerated at {alt}");
+            alt += 0.5;
+        }
+    }
+
+    #[test]
+    fn text_flips_at_sunrise_and_both_sides_clear_aa() {
+        // The flip is unavoidable: past the luminance where light text stops
+        // clearing 4.5:1 the text must swap. Smoothing it would fail contrast.
+        let flips: Vec<f64> = (-40..=8)
+            .map(|i| f64::from(i) * 0.25 - 2.0)
+            .filter(|&a| {
+                let (x, y) = (palette_for(a), palette_for(a + 0.25));
+                (luminance(x.text) > 0.5) != (luminance(y.text) > 0.5)
+            })
+            .collect();
+        assert_eq!(flips.len(), 1, "exactly one flip, got {flips:?}");
+        let a = flips[0];
+        assert!((-3.0..=0.0).contains(&a), "flip at {a}");
+        let (before, after) = (palette_for(a), palette_for(a + 0.25));
+        assert!(luminance(before.text) > 0.5 && luminance(after.text) < 0.5);
+        for p in [before, after] {
+            for stop in p.stops {
+                assert!(contrast_ratio(p.text, stop) >= 4.5);
+            }
+        }
     }
 
     #[test]
