@@ -305,7 +305,10 @@ async fn privacy_note_states_what_is_logged_and_for_how_long() {
     let res = get("/privacy", &[]).await;
     assert_eq!(res.status(), 200);
     let body = text(res).await;
-    assert!(body.to_lowercase().contains("ip address"));
+    assert!(
+        body.to_lowercase().contains("includes your ip address"),
+        "the sentence about what a log line holds must name the IP address"
+    );
     assert!(body.to_lowercase().contains("retained"));
     assert!(
         body.contains("30 days"),
@@ -338,30 +341,77 @@ async fn privacy_note_quotes_the_retention_the_bucket_actually_enforces() {
 }
 
 #[tokio::test]
-async fn privacy_note_says_no_cookies_and_no_sharing() {
-    let body = text(get("/privacy", &[]).await).await.to_lowercase();
-    assert!(body.contains("no cookies"));
-    assert!(body.contains("third parties"));
+async fn no_page_sets_a_cookie_and_the_note_says_so() {
+    // Behaviour, not prose: no response from the document or the note may
+    // carry a Set-Cookie header.
+    for path in ["/", "/privacy"] {
+        let res = get(path, &nyc_headers()).await;
+        assert!(
+            res.headers().get_all("set-cookie").iter().next().is_none(),
+            "{path} sets a cookie"
+        );
+    }
+    let body = text(get("/privacy", &[]).await).await;
+    assert!(body.contains("No cookies are set"));
+    assert!(body.contains("No data is shared with third parties."));
 }
 
 #[tokio::test]
-async fn privacy_note_describes_only_processing_that_exists() {
-    // v1 writes CloudFront access logs and builds nothing on top of them:
-    // no rollup, no job, no read path. The note must not claim otherwise.
-    let body = text(get("/privacy", &[]).await).await.to_lowercase();
-    for claim in ["returning", "across days", "compar"] {
-        assert!(
-            !body.contains(claim),
-            "the note overstates: mentions {claim:?}"
-        );
-    }
-    // What it does say about the log (including the user agent field) rests on
-    // standard access logging being switched on in the stack.
+async fn privacy_note_matches_what_the_logs_hold() {
+    // That nothing processes the logs is asserted structurally, in the infra
+    // tests ("nothing processes the access logs"). Here: what the note says is
+    // logged rests on standard logging being on without cookie logging.
     let stack = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../infra/lib/sky-stack.ts"
     ))
     .expect("infra stack source");
     assert!(stack.contains("enableLogging: true"));
+    assert!(!stack.contains("includeCookies: true"));
+    let body = text(get("/privacy", &[]).await).await.to_lowercase();
     assert!(body.contains("user agent"));
+    // The viewer's coordinates arrive as headers and are not in CloudFront's
+    // documented log fields, so the note must not claim they are logged.
+    assert!(
+        body.contains("not written to the log"),
+        "the note must say the derived location is not logged"
+    );
+}
+
+#[test]
+fn the_server_logs_no_request_data() {
+    // The README says the server's own logs hold errors and warnings only.
+    // Every tracing call in the server sources is checked for request data.
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut seen = 0;
+    for entry in walk(std::path::Path::new(dir)) {
+        let src = std::fs::read_to_string(&entry).unwrap();
+        let mut rest = src.as_str();
+        while let Some(i) = rest.find("tracing::") {
+            let call: String = rest[i..].chars().take_while(|c| *c != ';').collect();
+            seen += 1;
+            for personal in ["headers", "observer", "latitude", "longitude", "addr", "ip"] {
+                assert!(
+                    !call.to_lowercase().contains(personal) || call.contains("subscriber"),
+                    "{} logs request data ({personal}): {call}",
+                    entry.display()
+                );
+            }
+            rest = &rest[i + 9..];
+        }
+    }
+    assert!(seen > 0, "found no tracing calls: the check is not looking");
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+    out
 }

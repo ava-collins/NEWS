@@ -86,9 +86,12 @@ clock on purpose.
 
 ## Privacy
 
-The only data kept is CloudFront's access log, which includes IP addresses,
-for 30 days. No cookies, no third parties. See `/privacy`, which says the same
-to visitors.
+The only visitor data kept is CloudFront's access log, which includes IP
+addresses. Nothing processes it: the stack has no schedule, no Athena or Glue
+and no bucket notification, and a test keeps it that way. No cookies, no third
+parties. How long the log is kept, and exactly what it holds, is stated once,
+at `/privacy`, which is the version visitors read. The server's own logs hold
+errors and configuration warnings only.
 
 ## Layout
 

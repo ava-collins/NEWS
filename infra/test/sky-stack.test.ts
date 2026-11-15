@@ -450,3 +450,42 @@ describe("stageLambdaBundle", () => {
     expect(() => stageLambdaBundle(f)).toThrow(/npm run build --workspace web/);
   });
 });
+
+// The privacy note says the logs are only kept, and queried by hand: nothing
+// processes them. These assertions are what makes that sentence true. If
+// aggregation is ever built, they fail, and the note at /privacy (and the
+// README) must be updated in the same change.
+describe("nothing processes the access logs", () => {
+  const types = (t: Template): string[] =>
+    Object.values(t.toJSON().Resources as Record<string, Json>).map((r) => r.Type as string);
+
+  test("no scheduled or event rules", () => {
+    template.resourceCountIs("AWS::Events::Rule", 0);
+    template.resourceCountIs("AWS::Scheduler::Schedule", 0);
+  });
+
+  test("no Athena, Glue, Firehose or Lambda-backed analytics resources", () => {
+    const offenders = types(template).filter((ty) =>
+      /^AWS::(Athena|Glue|KinesisFirehose|QuickSight)::/.test(ty),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  test("no bucket has an event notification", () => {
+    for (const [id, r] of Object.entries(template.toJSON().Resources as Record<string, Json>)) {
+      if (r.Type === "AWS::S3::Bucket") {
+        expect(r.Properties?.NotificationConfiguration, id).toBeUndefined();
+      }
+    }
+    expect(types(template)).not.toContain("Custom::S3BucketNotifications");
+  });
+
+  test("the only Lambda function is the page server", () => {
+    // BucketDeployment adds a custom-resource provider function, so count
+    // functions by their runtime: only `provided.al2023` is ours.
+    const ours = Object.values(template.toJSON().Resources as Record<string, Json>).filter(
+      (r) => r.Type === "AWS::Lambda::Function" && r.Properties?.Runtime === "provided.al2023",
+    );
+    expect(ours).toHaveLength(1);
+  });
+});
