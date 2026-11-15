@@ -4,3 +4,4 @@ cdk.out/
 .superpowers/
 .remember/
 .DS_Store
+dist/

@@ -33,6 +33,9 @@ caption{text-align:left;font-size:.85rem;font-weight:600;letter-spacing:.06em;te
 th,td{text-align:left;padding:.3rem .5rem .3rem 0;border-bottom:1px solid var(--sky-rule);font-weight:400}
 th{color:var(--sky-muted)}
 .lunar{opacity:.8;font-size:.9rem}
+.clock-tick{animation:clock-fade .6s ease-out}
+@keyframes clock-fade{from{opacity:.3}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.clock-tick{animation:none}}
 .estimated{color:var(--sky-muted);font-size:.9rem}
 @media (max-width:36rem){
 .register table,.register tbody,.register tr,.register th,.register td{display:block}
@@ -61,7 +64,7 @@ th{color:var(--sky-muted)}
 <p class="hour">{{ moon_phase }}</p>
 </section>
 <hr class="horizon">
-<p class="horizon-note">{{ local_time }} &middot; {{ place }}{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
+<p class="horizon-note"><span id="sky-clock"><span>{{ local_time }}</span></span> &middot; {{ place }}{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
 <section class="register">
 <table>
 <caption>Horizon</caption>
