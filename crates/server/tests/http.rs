@@ -299,3 +299,47 @@ async fn the_domain_range_decides_not_the_engines() {
         );
     }
 }
+
+#[tokio::test]
+async fn privacy_note_states_what_is_logged_and_for_how_long() {
+    let res = get("/privacy", &[]).await;
+    assert_eq!(res.status(), 200);
+    let body = text(res).await;
+    assert!(body.to_lowercase().contains("ip address"));
+    assert!(body.to_lowercase().contains("retained"));
+    assert!(
+        body.contains("30 days"),
+        "must quote the same retention as the bucket lifecycle rule"
+    );
+}
+
+#[tokio::test]
+async fn privacy_note_quotes_the_retention_the_bucket_actually_enforces() {
+    // The literal above pins the figure the note must say; this pins that the
+    // figure is the one the infrastructure applies, so changing either alone
+    // fails here.
+    let stack = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../infra/lib/sky-stack.ts"
+    ))
+    .expect("infra stack source");
+    let days: u32 = stack
+        .lines()
+        .find_map(|l| l.strip_prefix("export const LOG_RETENTION_DAYS = "))
+        .expect("LOG_RETENTION_DAYS declaration")
+        .trim_end_matches(';')
+        .parse()
+        .expect("a number of days");
+    let body = text(get("/privacy", &[]).await).await;
+    assert!(
+        body.contains(&format!("{days} days")),
+        "the bucket keeps logs {days} days"
+    );
+}
+
+#[tokio::test]
+async fn privacy_note_says_no_cookies_and_no_sharing() {
+    let body = text(get("/privacy", &[]).await).await.to_lowercase();
+    assert!(body.contains("no cookies"));
+    assert!(body.contains("third parties"));
+}

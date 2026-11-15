@@ -1,4 +1,4 @@
-//! The axum router: the document, and a health check.
+//! The axum router: the document, the privacy note, and a health check.
 
 use std::sync::Arc;
 
@@ -84,8 +84,20 @@ fn dist_dir() -> String {
 pub fn app_with(state: AppState) -> Router {
     Router::new()
         .route("/", get(document))
+        .route("/privacy", get(privacy))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(Arc::new(state))
+}
+
+async fn privacy() -> Response {
+    (
+        [
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        ],
+        crate::privacy::page(),
+    )
+        .into_response()
 }
 
 async fn document(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {

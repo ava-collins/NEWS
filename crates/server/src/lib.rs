@@ -2,6 +2,7 @@
 
 pub mod geo;
 pub mod palette;
+pub mod privacy;
 pub mod render;
 pub mod routes;
 

@@ -178,6 +178,9 @@ mod tests {
     use super::*;
     use crate::{is_supported, Siderust, Sign};
     use chrono::{Duration, TimeZone};
+
+    /// Twelve, as the alarm's name says. A literal so editing it is deliberate.
+    const STALENESS_WARNING_MONTHS: u32 = 12;
     use chrono_tz::America::New_York;
 
     fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
@@ -432,6 +435,51 @@ mod tests {
             assert!(!sky_is_supported(at));
             assert_eq!(range_error(at).unwrap_err(), EphemerisError::OutOfRange(at));
         }
+    }
+
+    /// Whether `now` is inside the warning window before `until`.
+    fn within_months_of(now: DateTime<Utc>, until: DateTime<Utc>, months: u32) -> bool {
+        now >= until
+            .checked_sub_months(chrono::Months::new(months))
+            .expect("a representable date")
+    }
+
+    /// The alarm's mechanism, on fixed dates so it cannot rot unnoticed.
+    #[test]
+    fn the_staleness_alarm_fires_at_twelve_months_and_not_before() {
+        let until = Utc.with_ymd_and_hms(2033, 8, 29, 0, 0, 0).unwrap();
+        let at = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).unwrap();
+        assert!(!within_months_of(
+            at(2032, 8, 28),
+            until,
+            STALENESS_WARNING_MONTHS
+        ));
+        assert!(within_months_of(
+            at(2032, 8, 29),
+            until,
+            STALENESS_WARNING_MONTHS
+        ));
+        assert!(within_months_of(until, until, STALENESS_WARNING_MONTHS));
+    }
+
+    /// A deadline alarm, deliberately time-dependent: it passes today and
+    /// fails once the calendar closes in on the end of the supported range.
+    /// Do not pin the clock to make it deterministic, that removes the point.
+    ///
+    /// `supported_until_stays_inside_the_backends_delta_t_horizon` catches a
+    /// dependency upgrade that moves the backend's horizon, but nothing else
+    /// notices the horizon approaching through the mere passage of time. Past
+    /// the end of the range the page answers 503 to every visitor.
+    #[test]
+    fn supported_range_is_not_within_twelve_months_of_ending() {
+        let now = Utc::now();
+        assert!(
+            !within_months_of(now, SKY_SUPPORTED_UNTIL, STALENESS_WARNING_MONTHS),
+            "the sky page stops answering at {SKY_SUPPORTED_UNTIL}, less than twelve \
+             months from now ({now}). Bump `siderust` to a release with a later ΔT \
+             prediction horizon, then advance SUPPORTED_UNTIL in engine.rs and the \
+             range in README.md."
+        );
     }
 
     #[test]
