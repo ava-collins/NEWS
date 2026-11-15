@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use askama::Template;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
-use skyfield::{AspectEvent, Band, Body, DayLength, PhaseName, Sky, ZodiacPosition};
+use skyfield::{Aspect, AspectEvent, Band, Body, DayLength, PhaseName, Sky, ZodiacPosition};
 
 use crate::geo::GeoSource;
 use crate::palette::Palette;
@@ -182,11 +182,16 @@ pub fn document(
         sky.moon.illumination * 100.0,
     );
 
+    // The aspect window reaches twelve hours either side of the instant, so up
+    // to half of every register's exact times fall on an adjacent local date.
+    // They are marked against the date the page is showing.
+    let showing = sky.local_time.date_naive();
+    let stamp = |t: DateTime<Utc>| exact_stamp(t, tz, showing);
     let rows = |band: Band| -> Vec<AspectRow> {
         sky.aspects
             .iter()
             .filter(|a| a.band == band)
-            .map(|a| aspect_row(a, &clock))
+            .map(|a| aspect_row(a, &stamp))
             .collect()
     };
     let (prominent, lunar) = (rows(Band::Prominent), rows(Band::Lunar));
@@ -289,17 +294,57 @@ fn sign_name(z: ZodiacPosition) -> &'static str {
     }
 }
 
-fn aspect_row(a: &AspectEvent, clock: &dyn Fn(DateTime<Utc>) -> String) -> AspectRow {
+fn aspect_row(a: &AspectEvent, stamp: &dyn Fn(DateTime<Utc>) -> String) -> AspectRow {
     AspectRow {
         pair: format!("{} {} {}", glyph(a.a), a.aspect.glyph(), glyph(a.b)),
-        aspect: format!("{} {:?} {}", name(a.a), a.aspect, name(a.b)),
+        aspect: format!("{} {} {}", name(a.a), aspect_name(a.aspect), name(a.b)),
         orb: format!(
             "{}°{:02}′ {}",
             a.orb_now.trunc(),
             (a.orb_now.fract() * 60.0) as u8,
             if a.applying { "applying" } else { "separating" }
         ),
-        exact: a.exact.map_or_else(|| "–".into(), clock),
+        exact: a.exact.map_or_else(|| "–".into(), stamp),
+    }
+}
+
+/// When an aspect perfects, on the observer's clock, marked whenever that is
+/// not the local date the page is showing.
+///
+/// A bare `00:10` against a page dated the 12th is equally readable as twelve
+/// hours ago or eleven and a half hours away, and the window makes both
+/// possible. The spec rejected a sunrise day boundary because nothing on the
+/// page should contradict anything else on it; an unqualified time in the
+/// register is the same defect.
+///
+/// The window is twelve hours either side, so the day difference is always
+/// -1, 0 or 1; the last arm is there so that a widened window degrades to an
+/// explicit date rather than to a wrong word.
+fn exact_stamp(at: DateTime<Utc>, tz: chrono_tz::Tz, showing: NaiveDate) -> String {
+    let local = at.with_timezone(&tz);
+    let time = local.format("%H:%M");
+    match (local.date_naive() - showing).num_days() {
+        0 => time.to_string(),
+        1 => format!("{time} tomorrow"),
+        -1 => format!("{time} yesterday"),
+        _ => local.format("%H:%M on %-d %b %Y").to_string(),
+    }
+}
+
+/// The aspect in the conventional relational form, so a row reads "Sun
+/// conjunct Moon".
+///
+/// Explicit, and not `{:?}`: the page's centrepiece table must not take its
+/// English from Rust variant names. The test that checked this column built
+/// its expectation with the same `{:?}`, so no test could tell a wrong
+/// display name from a right one.
+fn aspect_name(a: Aspect) -> &'static str {
+    match a {
+        Aspect::Conjunction => "conjunct",
+        Aspect::Sextile => "sextile",
+        Aspect::Square => "square",
+        Aspect::Trine => "trine",
+        Aspect::Opposition => "opposite",
     }
 }
 
@@ -488,6 +533,98 @@ mod tests {
         &html[start..start + html[start..].find("</table>").expect("table end")]
     }
 
+    /// The page rendered for New York at `at`.
+    fn nyc_page(at: DateTime<Utc>) -> String {
+        use skyfield::{sky_at, Moieties, Observer, Siderust};
+        let observer = Observer {
+            latitude: 40.7,
+            longitude: -74.0,
+            timezone: chrono_tz::America::New_York,
+        };
+        let sky = sky_at(&Siderust, &Moieties::embedded(), observer, at).unwrap();
+        let palette = crate::palette::palette_for(sky.solar_altitude);
+        document(&sky, GeoSource::Headers, &palette, &Entry::fallback()).unwrap()
+    }
+
+    /// Literal strings, written out once here, so that a wrong display name is
+    /// a failing test rather than a faithful echo of the enum. Asserting these
+    /// through `aspect_name` itself would restore exactly the hole `{:?}` left.
+    #[test]
+    fn aspect_names_are_the_conventional_relational_forms() {
+        assert_eq!(aspect_name(Aspect::Conjunction), "conjunct");
+        assert_eq!(aspect_name(Aspect::Sextile), "sextile");
+        assert_eq!(aspect_name(Aspect::Square), "square");
+        assert_eq!(aspect_name(Aspect::Trine), "trine");
+        assert_eq!(aspect_name(Aspect::Opposition), "opposite");
+    }
+
+    #[test]
+    fn the_register_reads_as_english_not_as_rust() {
+        use chrono::TimeZone;
+        let html = nyc_page(Utc.with_ymd_and_hms(2026, 11, 12, 17, 35, 0).unwrap());
+        let registers = format!(
+            "{}{}",
+            table_under(&html, "Aspects"),
+            table_under(&html, "Moon, through the day")
+        );
+        // Rows read "Sun sextile Moon", never "Sun Sextile Moon". Which pairs
+        // are in orb on a given date is the ephemeris's business, so the
+        // assertion is on the form, with the five names themselves pinned
+        // literally in the test above.
+        let forms = ["conjunct", "sextile", "square", "trine", "opposite"];
+        assert!(
+            forms.iter().any(|f| registers.contains(&format!(" {f} "))),
+            "no row reads as an astrologer writes it: {registers}"
+        );
+        for a in Aspect::ALL {
+            assert!(
+                !registers.contains(&format!("{a:?}")),
+                "the register prints the Rust variant name {a:?}"
+            );
+        }
+        // The hydration payload is a wire format and does keep them.
+        let state = &html[html.find("sky-state").expect("hydration payload")..];
+        assert!(
+            Aspect::ALL
+                .iter()
+                .any(|a| state.contains(&format!(r#""aspect":"{a:?}""#))),
+            "the wire format should still carry the variant names"
+        );
+    }
+
+    #[test]
+    fn an_exact_time_on_another_local_date_says_which() {
+        use chrono::TimeZone;
+        let tz = chrono_tz::America::New_York;
+        let showing = NaiveDate::from_ymd_opt(2026, 11, 12).unwrap();
+        let utc = |d, h, mi| Utc.with_ymd_and_hms(2026, 11, d, h, mi, 0).unwrap();
+        // 00:10 on the 13th, five hours ahead of New York.
+        assert_eq!(exact_stamp(utc(13, 5, 10), tz, showing), "00:10 tomorrow");
+        // 23:50 on the 11th.
+        assert_eq!(exact_stamp(utc(12, 4, 50), tz, showing), "23:50 yesterday");
+        assert_eq!(exact_stamp(utc(12, 17, 35), tz, showing), "12:35");
+        // The date is the observer's, not UTC's: this instant is already the
+        // 13th in London and still the 12th in New York.
+        assert_eq!(exact_stamp(utc(13, 2, 0), tz, showing), "21:00");
+        // Beyond a day the word gives way to the date itself.
+        assert_eq!(
+            exact_stamp(utc(14, 5, 10), tz, showing),
+            "00:10 on 14 Nov 2026"
+        );
+    }
+
+    #[test]
+    fn the_rendered_register_carries_the_day_marker() {
+        use chrono::TimeZone;
+        // 23:30 in New York: the window's second half is the following date.
+        let html = nyc_page(Utc.with_ymd_and_hms(2026, 11, 13, 4, 30, 0).unwrap());
+        let lunar = table_under(&html, "Moon, through the day");
+        assert!(
+            lunar.contains(" tomorrow<") || lunar.contains(" yesterday<"),
+            "an exact time on an adjacent date must say so: {lunar}"
+        );
+    }
+
     #[test]
     fn the_register_is_banded_lunar_traffic_under_the_moon_heading() {
         use chrono::TimeZone;
@@ -502,7 +639,8 @@ mod tests {
         let palette = crate::palette::palette_for(sky.solar_altitude);
         let html = document(&sky, GeoSource::Headers, &palette, &Entry::fallback()).unwrap();
 
-        let lunar_text = |a: &AspectEvent| format!("{} {:?} {}", name(a.a), a.aspect, name(a.b));
+        let lunar_text =
+            |a: &AspectEvent| format!("{} {} {}", name(a.a), aspect_name(a.aspect), name(a.b));
         let moon = table_under(&html, "Moon, through the day");
         let main = table_under(&html, "Aspects");
         let lunar: Vec<_> = sky
