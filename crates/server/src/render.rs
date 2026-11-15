@@ -337,3 +337,34 @@ fn glyph(b: Body) -> char {
         Body::Pluto => '\u{2647}',
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_cannot_close_the_script_element() {
+        let json = serde_json::to_string(&"</script><!--\u{2028}").unwrap();
+        let escaped = escape_json(&json);
+        assert!(!escaped.contains('<'), "{escaped}");
+        assert!(!escaped.contains('\u{2028}'));
+        let back: String = serde_json::from_str(&escaped).unwrap();
+        assert_eq!(back, "</script><!--\u{2028}");
+    }
+
+    #[test]
+    fn an_unusable_manifest_falls_back() {
+        for raw in [
+            None,
+            Some("not json"),
+            Some("{}"),
+            Some(r#"{"a":{"file":"x.js"}}"#),
+        ] {
+            assert_eq!(Entry::from_manifest(raw), Entry::fallback(), "{raw:?}");
+        }
+        assert_eq!(
+            Entry::load(Path::new("/nonexistent-dist")),
+            Entry::fallback()
+        );
+    }
+}
