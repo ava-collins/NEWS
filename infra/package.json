@@ -3,7 +3,20 @@
   "private": true,
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
+  "type": "module",
   "scripts": {
-    "lint": "eslint . --no-error-on-unmatched-pattern"
+    "lint": "eslint . && tsc -p .",
+    "test": "vitest run",
+    "synth": "cdk synth"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.277.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "aws-cdk": "^2.1148.1",
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.0"
   }
 }
