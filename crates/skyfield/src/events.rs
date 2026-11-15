@@ -6,13 +6,13 @@
 //!
 //! # Phase names
 //!
-//! The eight [`PhaseName`]s divide the Sun-Moon elongation into eight equal
-//! 45-degree bands **centred** on the principal phases: New Moon at 0 degrees,
-//! First Quarter at 90, Full at 180, Last Quarter at 270. So New spans
-//! elongations within 22.5 degrees of the Sun, the quarters within 22.5 degrees
-//! of a right angle, Full within 22.5 degrees of opposition, and the crescent
-//! and gibbous names fill the bands between. The elongation is recovered from
-//! the illuminated fraction (`k = (1 - cos e) / 2`) and the waxing flag.
+//! The four principal phases (New, First Quarter, Full, Last Quarter) name an
+//! instant, so each gets a narrow band: [`PRINCIPAL_HALF_WIDTH_DEGREES`] either
+//! side of 0, 90, 180 and 270 degrees of elongation. The crescent and gibbous
+//! names cover everything between, so a Moon 34% lit is a waxing crescent and
+//! never a "first quarter", which a reader takes to be half lit. The elongation
+//! is recovered from the illuminated fraction (`k = (1 - cos e) / 2`) and the
+//! waxing flag.
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -185,21 +185,21 @@ fn local_midnight(date: NaiveDate, tz: &Tz) -> Result<DateTime<Utc>, EphemerisEr
 /// the boundaries fall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum PhaseName {
-    /// Elongation within 22.5 degrees of the Sun.
+    /// Elongation within the principal half-width of the Sun.
     New,
-    /// Waxing, 22.5 to 67.5 degrees.
+    /// Waxing, up to the First Quarter band.
     WaxingCrescent,
-    /// Waxing, 67.5 to 112.5 degrees.
+    /// Waxing, within the principal half-width of 90 degrees.
     FirstQuarter,
-    /// Waxing, 112.5 to 157.5 degrees.
+    /// Waxing, between First Quarter and Full.
     WaxingGibbous,
-    /// Within 22.5 degrees of opposition.
+    /// Within the principal half-width of opposition.
     Full,
-    /// Waning, 157.5 to 112.5 degrees.
+    /// Waning, between Full and Last Quarter.
     WaningGibbous,
-    /// Waning, 112.5 to 67.5 degrees.
+    /// Waning, within the principal half-width of 90 degrees.
     LastQuarter,
-    /// Waning, 67.5 to 22.5 degrees.
+    /// Waning, between Last Quarter and New.
     WaningCrescent,
 }
 
@@ -236,19 +236,23 @@ pub fn moon_phase(eph: &impl Ephemeris, at: DateTime<Utc>) -> Result<MoonPhase, 
     })
 }
 
+/// How far from a principal phase's exact elongation its name still applies.
+pub const PRINCIPAL_HALF_WIDTH_DEGREES: f64 = 5.0;
+
 fn name_phase(illumination: f64, waxing: bool) -> PhaseName {
     // k = (1 - cos e) / 2, so e = acos(1 - 2k).
     let elongation = (1.0 - 2.0 * illumination.clamp(0.0, 1.0))
         .acos()
         .to_degrees();
+    let w = PRINCIPAL_HALF_WIDTH_DEGREES;
     match (elongation, waxing) {
-        (e, _) if e < 22.5 => PhaseName::New,
-        (e, _) if e >= 157.5 => PhaseName::Full,
-        (e, true) if e < 67.5 => PhaseName::WaxingCrescent,
-        (e, true) if e < 112.5 => PhaseName::FirstQuarter,
+        (e, _) if e < w => PhaseName::New,
+        (e, _) if e >= 180.0 - w => PhaseName::Full,
+        (e, true) if e < 90.0 - w => PhaseName::WaxingCrescent,
+        (e, true) if e < 90.0 + w => PhaseName::FirstQuarter,
         (_, true) => PhaseName::WaxingGibbous,
-        (e, false) if e < 67.5 => PhaseName::WaningCrescent,
-        (e, false) if e < 112.5 => PhaseName::LastQuarter,
+        (e, false) if e < 90.0 - w => PhaseName::WaningCrescent,
+        (e, false) if e < 90.0 + w => PhaseName::LastQuarter,
         (_, false) => PhaseName::WaningGibbous,
     }
 }
@@ -257,16 +261,45 @@ fn name_phase(illumination: f64, waxing: bool) -> PhaseName {
 mod tests {
     use super::*;
 
+    fn k(e: f64) -> f64 {
+        (1.0 - e.to_radians().cos()) / 2.0
+    }
+
     #[test]
-    fn phase_bands_are_centred_on_the_principal_phases() {
-        let k = |e: f64| (1.0 - e.to_radians().cos()) / 2.0;
-        assert_eq!(name_phase(k(10.0), true), PhaseName::New);
+    fn principal_phases_are_narrow_and_the_names_between_fill_the_gaps() {
+        assert_eq!(name_phase(k(3.0), true), PhaseName::New);
         assert_eq!(name_phase(k(45.0), true), PhaseName::WaxingCrescent);
         assert_eq!(name_phase(k(90.0), true), PhaseName::FirstQuarter);
         assert_eq!(name_phase(k(135.0), true), PhaseName::WaxingGibbous);
-        assert_eq!(name_phase(k(175.0), false), PhaseName::Full);
+        assert_eq!(name_phase(k(178.0), false), PhaseName::Full);
         assert_eq!(name_phase(k(135.0), false), PhaseName::WaningGibbous);
         assert_eq!(name_phase(k(90.0), false), PhaseName::LastQuarter);
         assert_eq!(name_phase(k(45.0), false), PhaseName::WaningCrescent);
+    }
+
+    #[test]
+    fn a_name_never_contradicts_the_illumination_beside_it() {
+        // 70.78 degrees of elongation is 33.6% lit: a crescent, not a quarter.
+        assert_eq!(name_phase(0.336, true), PhaseName::WaxingCrescent);
+        assert_eq!(name_phase(0.336, false), PhaseName::WaningCrescent);
+        for tenth in 0..=1800 {
+            let e = f64::from(tenth) / 10.0;
+            for waxing in [true, false] {
+                let lit = k(e);
+                match name_phase(lit, waxing) {
+                    PhaseName::FirstQuarter | PhaseName::LastQuarter => {
+                        assert!((0.45..=0.55).contains(&lit), "{lit} at {e}")
+                    }
+                    PhaseName::WaxingCrescent | PhaseName::WaningCrescent => {
+                        assert!(lit < 0.5, "{lit} at {e}")
+                    }
+                    PhaseName::WaxingGibbous | PhaseName::WaningGibbous => {
+                        assert!(lit > 0.5, "{lit} at {e}")
+                    }
+                    PhaseName::New => assert!(lit < 0.01, "{lit} at {e}"),
+                    PhaseName::Full => assert!(lit > 0.99, "{lit} at {e}"),
+                }
+            }
+        }
     }
 }

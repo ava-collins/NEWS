@@ -170,11 +170,16 @@ pub fn document(
             ("Sun altitude", format!("{:.1}°", sky.solar_altitude)),
         ],
     };
+    // Waxing and waning are in the name, except where the name has no direction.
+    let direction = match sky.moon.phase_name {
+        PhaseName::New | PhaseName::Full if sky.moon.waxing => ", waxing",
+        PhaseName::New | PhaseName::Full => ", waning",
+        _ => "",
+    };
     let moon_phase = format!(
-        "{}, {:.0}% illuminated, {}",
+        "{}, {:.0}% illuminated{direction}",
         phase(sky.moon.phase_name),
         sky.moon.illumination * 100.0,
-        if sky.moon.waxing { "waxing" } else { "waning" }
     );
 
     let rows = |band: Band| -> Vec<AspectRow> {
