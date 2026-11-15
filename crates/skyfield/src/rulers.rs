@@ -57,13 +57,21 @@ pub fn day_ruler(local_date: NaiveDate) -> Body {
 /// The day and night hours differ in length, which is the point. Empty for
 /// polar days and nights. A normal day with no `next_sunrise` (the following
 /// day is polar) yields only its twelve diurnal hours.
+///
+/// `None` when `day_ruler` is not one of the seven classical planets. The
+/// Chaldean sequence starts at the day's ruler and there is no place in it for
+/// Uranus, Neptune or Pluto, so there is no sequence to return. This is public
+/// and takes any [`Body`], and it used to answer by falling back to the head
+/// of the order — Saturn — which is a wrong answer, in the one module with no
+/// ephemeris standing behind it to contradict one.
 pub fn planetary_hours(
     day: &DayLength,
     next_sunrise: Option<DateTime<Utc>>,
     day_ruler: Body,
-) -> Vec<PlanetaryHour> {
+) -> Option<Vec<PlanetaryHour>> {
+    let first = CHALDEAN.iter().position(|b| *b == day_ruler)?;
     let DayLength::Normal { sunrise, sunset } = day else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     // Every boundary is computed once from a UTC span and shared by the hour
     // ending and the hour beginning there, so tiling holds by construction.
@@ -73,18 +81,19 @@ pub fn planetary_hours(
     if let Some(next_sunrise) = next_sunrise {
         boundaries.extend((1..=12).map(|i| split(*sunset, next_sunrise, i)));
     }
-    let first = CHALDEAN.iter().position(|b| *b == day_ruler).unwrap_or(0);
-    boundaries
-        .windows(2)
-        .enumerate()
-        .map(|(i, w)| PlanetaryHour {
-            ruler: CHALDEAN[(first + i) % 7],
-            index: i as u8,
-            start: w[0],
-            end: w[1],
-            nocturnal: i >= 12,
-        })
-        .collect()
+    Some(
+        boundaries
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| PlanetaryHour {
+                ruler: CHALDEAN[(first + i) % 7],
+                index: i as u8,
+                start: w[0],
+                end: w[1],
+                nocturnal: i >= 12,
+            })
+            .collect(),
+    )
 }
 
 /// `from + (to - from) * i / 12`, exact at both ends.
@@ -102,6 +111,16 @@ pub fn current_hour(hours: &[PlanetaryHour], at: DateTime<Utc>) -> Option<&Plane
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    /// [`planetary_hours`] for a ruler that has hours, which every caller in
+    /// this module uses on purpose; the `None` case has its own test.
+    fn hours_of(
+        day: &DayLength,
+        next_sunrise: Option<DateTime<Utc>>,
+        ruler: Body,
+    ) -> Vec<PlanetaryHour> {
+        planetary_hours(day, next_sunrise, ruler).expect("a classical ruler")
+    }
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -144,14 +163,14 @@ mod tests {
 
     #[test]
     fn first_hour_of_the_day_is_ruled_by_the_day_ruler() {
-        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
+        let hours = hours_of(&normal_day(), Some(next_sunrise()), Body::Jupiter);
         assert_eq!(hours[0].ruler, Body::Jupiter);
         assert_eq!(hours.len(), 24);
     }
 
     #[test]
     fn hours_follow_chaldean_order() {
-        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
+        let hours = hours_of(&normal_day(), Some(next_sunrise()), Body::Jupiter);
         let got: Vec<_> = hours[..4].iter().map(|h| h.ruler).collect();
         assert_eq!(got, vec![Body::Jupiter, Body::Mars, Body::Sun, Body::Venus]);
     }
@@ -162,7 +181,7 @@ mod tests {
         // transition cannot reach it. That is the point of the UTC-internal
         // design. Real DST coverage belongs in Task 6, where a local date is
         // converted to UTC.
-        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
+        let hours = hours_of(&normal_day(), Some(next_sunrise()), Body::Jupiter);
         for pair in hours.windows(2) {
             assert_eq!(pair[0].end, pair[1].start, "gap or overlap between hours");
         }
@@ -174,15 +193,15 @@ mod tests {
         // Task 6 passes None when the following day is polar. The twelve
         // diurnal hours are fully determined by this day's own sunrise and
         // sunset, so discarding them would lose real information.
-        let hours = planetary_hours(&normal_day(), None, Body::Jupiter);
+        let hours = hours_of(&normal_day(), None, Body::Jupiter);
         assert_eq!(hours.len(), 12);
         assert!(hours.iter().all(|h| !h.nocturnal));
     }
 
     #[test]
     fn polar_day_yields_no_planetary_hours() {
-        assert!(planetary_hours(&DayLength::PolarDay, None, Body::Sun).is_empty());
-        assert!(planetary_hours(&DayLength::PolarNight, None, Body::Sun).is_empty());
+        assert!(hours_of(&DayLength::PolarDay, None, Body::Sun).is_empty());
+        assert!(hours_of(&DayLength::PolarNight, None, Body::Sun).is_empty());
     }
 
     #[test]
@@ -190,7 +209,7 @@ mod tests {
         // ~10h of daylight and ~14h of dark give ~50-minute and ~70-minute
         // hours. An implementation splitting the whole 24 hours evenly would
         // pass every other test in this module.
-        let hours = planetary_hours(&short_winter_day(), Some(next_sunrise()), Body::Jupiter);
+        let hours = hours_of(&short_winter_day(), Some(next_sunrise()), Body::Jupiter);
         let diurnal = hours[0].end - hours[0].start;
         let nocturnal = hours[12].end - hours[12].start;
         assert!(!hours[0].nocturnal && hours[12].nocturnal);
@@ -205,14 +224,37 @@ mod tests {
     #[test]
     fn rulers_run_through_sunset_and_land_on_the_next_weekday() {
         // Thursday's 25th hour would be Friday's first: Venus.
-        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
+        let hours = hours_of(&normal_day(), Some(next_sunrise()), Body::Jupiter);
         assert_eq!(hours[12].ruler, CHALDEAN[(1 + 12) % 7]);
         assert_eq!(CHALDEAN[(1 + 24) % 7], day_ruler(date(2026, 11, 13)));
     }
 
     #[test]
+    fn a_body_outside_the_chaldean_order_has_no_hours_rather_than_saturns() {
+        // Unreachable from `day_ruler`, which only names the seven. But this
+        // is public and takes any `Body`, and the old fallback to index 0
+        // answered "Saturn's sequence" for the three modern planets: a wrong
+        // answer with nothing in the module able to notice.
+        for body in [Body::Uranus, Body::Neptune, Body::Pluto] {
+            assert_eq!(
+                planetary_hours(&normal_day(), Some(next_sunrise()), body),
+                None,
+                "{body:?} has no place in the Chaldean order"
+            );
+            // Nor by way of the polar early return, which comes second.
+            assert_eq!(planetary_hours(&DayLength::PolarDay, None, body), None);
+        }
+        // And each of the seven still yields a full day, headed by itself.
+        for ruler in CHALDEAN {
+            let hours = hours_of(&normal_day(), Some(next_sunrise()), ruler);
+            assert_eq!(hours.len(), 24, "{ruler:?}");
+            assert_eq!(hours[0].ruler, ruler);
+        }
+    }
+
+    #[test]
     fn current_hour_is_start_inclusive_end_exclusive() {
-        let hours = planetary_hours(&normal_day(), Some(next_sunrise()), Body::Jupiter);
+        let hours = hours_of(&normal_day(), Some(next_sunrise()), Body::Jupiter);
         assert_eq!(current_hour(&hours, hours[3].start).unwrap().index, 3);
         assert_eq!(current_hour(&hours, hours[3].end).unwrap().index, 4);
         assert!(current_hour(&hours, hours[0].start - Duration::seconds(1)).is_none());

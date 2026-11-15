@@ -169,7 +169,15 @@ fn hours_for(
         DayLength::Normal { sunrise, .. } => Some(sunrise),
         DayLength::PolarDay | DayLength::PolarNight => None,
     };
-    let hours = planetary_hours(&day, next_sunrise, day_ruler(local_date));
+    // `day_ruler` names one of the seven classical planets for every weekday,
+    // so the `None` arm is unreachable from here. It is still reported rather
+    // than defaulted: a sequence headed by the wrong planet would be a wrong
+    // answer with no ephemeris behind it to contradict it, and the page turns
+    // this error into a 500 that says so.
+    let ruler = day_ruler(local_date);
+    let hours = planetary_hours(&day, next_sunrise, ruler).ok_or_else(|| {
+        EphemerisError::Backend(format!("{ruler:?} has no place in the Chaldean order"))
+    })?;
     Ok((day, hours))
 }
 
