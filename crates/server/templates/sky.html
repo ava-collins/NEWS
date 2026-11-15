@@ -6,8 +6,13 @@
 <title>{{ title }}</title>
 <meta name="description" content="{{ description }}">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="{{ site_name }}">
 <meta property="og:title" content="{{ title }}">
 <meta property="og:description" content="{{ description }}">
+{%- if let Some(url) = canonical %}
+<meta property="og:url" content="{{ url }}">
+<link rel="canonical" href="{{ url }}">
+{%- endif %}
 <style>
 :root{
 {%- for (name, value) in custom_properties %}

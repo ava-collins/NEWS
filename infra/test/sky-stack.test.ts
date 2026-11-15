@@ -27,12 +27,13 @@ let dir: string;
 let template: Template;
 let withToml: Template;
 
-function build(moietiesToml?: string): Template {
+function build(moietiesToml?: string, siteUrl?: string): Template {
   const stack = new SkyStack(new App(), "TestSky", {
     env: { region: "us-east-1", account: "123456789012" },
     lambdaCodePath: join(dir, "lambda"),
     assetsPath: join(dir, "assets"),
     moietiesToml,
+    siteUrl,
   });
   return Template.fromStack(stack);
 }
@@ -248,6 +249,18 @@ describe("lambda", () => {
   test("SKY_MOIETIES_TOML is absent when not set, leaving the embedded table", () => {
     const env = server(template).Properties.Environment.Variables;
     expect(env).not.toHaveProperty("SKY_MOIETIES_TOML");
+  });
+
+  test("SKY_BASE_URL is passed through when set, and absent otherwise", () => {
+    // Unset means the page emits no og:url and no canonical link, which is
+    // the right answer until it has an address; a wrong canonical is worse.
+    const url = "https://sky.example";
+    expect(
+      server(build(undefined, url)).Properties.Environment.Variables.SKY_BASE_URL,
+    ).toBe(url);
+    expect(server(template).Properties.Environment.Variables).not.toHaveProperty(
+      "SKY_BASE_URL",
+    );
   });
 
   test("WEB_DIST points at the manifest directory inside the bundle", () => {

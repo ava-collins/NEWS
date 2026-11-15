@@ -49,6 +49,16 @@ export interface SkyStackProps extends StackProps {
   assetsPath: string;
   /** Orb scheme override, as TOML text; unset leaves the embedded table. */
   moietiesToml?: string;
+  /**
+   * The page's own absolute URL, for `og:url` and the canonical link.
+   *
+   * It cannot be derived here: the distribution depends on the function, so
+   * its domain name is not available when the function's environment is
+   * built, and origin access control signs the origin request and so cannot
+   * forward the viewer's Host. Unset omits both tags, which is better than a
+   * wrong canonical. Set it once the page has an address worth pasting.
+   */
+  siteUrl?: string;
 }
 
 export class SkyStack extends Stack {
@@ -71,6 +81,7 @@ export class SkyStack extends Stack {
         ...(props.moietiesToml === undefined
           ? {}
           : { SKY_MOIETIES_TOML: props.moietiesToml }),
+        ...(props.siteUrl === undefined ? {} : { SKY_BASE_URL: props.siteUrl }),
       },
     });
     // Function URLs carry no charge of their own; API Gateway's free tier

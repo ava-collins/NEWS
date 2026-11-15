@@ -33,7 +33,17 @@ export function Clock({ initial, timeZone }: Props) {
 
   useEffect(() => {
     const id = setInterval(() => {
-      const next = formatLocal(Date.now(), timeZone);
+      let next: string;
+      try {
+        next = formatLocal(Date.now(), timeZone);
+      } catch {
+        // Intl throws RangeError on a zone it does not know, and the server's
+        // zone comes from a CloudFront header. Untreated this throws once a
+        // second, for as long as the tab is open. The server's text is
+        // already correct for the instant it rendered, so keep it and stop.
+        clearInterval(id);
+        return;
+      }
       setText((prev) => {
         if (prev !== next) setTicks((t) => t + 1);
         return next;

@@ -30,4 +30,6 @@ new SkyStack(app, "SkyStack", {
   assetsPath,
   // The orb scheme is tunable without a rebuild: SKY_MOIETIES_TOML=... cdk deploy
   moietiesToml: process.env.SKY_MOIETIES_TOML || undefined,
+  // The page's own URL, for link previews: SKY_BASE_URL=https://... cdk deploy
+  siteUrl: process.env.SKY_BASE_URL || undefined,
 });

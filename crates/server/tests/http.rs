@@ -207,6 +207,39 @@ async fn the_page_is_readable_with_javascript_disabled() {
 }
 
 #[tokio::test]
+async fn the_page_is_worth_pasting_into_a_link_preview() {
+    // The page is meant to be pasted into job applications, and carried
+    // og:title, og:description and og:type only — while the <title> opened
+    // with a bare glyph, which is all a tab strip shows of it.
+    let body = text(get("/", &nyc_headers()).await).await;
+    assert!(
+        body.contains("<title>Sky page \u{b7}"),
+        "the title must open with the site's name"
+    );
+    for tag in [
+        r#"<meta property="og:type" content="website">"#,
+        r#"<meta property="og:site_name" content="Sky page">"#,
+    ] {
+        assert!(body.contains(tag), "missing {tag}");
+    }
+    // With no address configured there is no canonical, rather than a wrong
+    // one; see `render::canonical_url`.
+    assert!(!body.contains("og:url"), "{body}");
+    assert!(!body.contains("rel=\"canonical\""));
+
+    let state = state_at(thursday_noon()).with_canonical(Some("https://sky.example"));
+    let body = text(get_with(router_with(state), "/", &nyc_headers()).await).await;
+    assert!(
+        body.contains(r#"<meta property="og:url" content="https://sky.example/">"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<link rel="canonical" href="https://sky.example/">"#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn polar_night_says_the_sun_does_not_rise() {
     let at = Utc.with_ymd_and_hms(2026, 12, 21, 12, 0, 0).unwrap();
     let headers = [

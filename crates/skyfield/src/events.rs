@@ -124,6 +124,28 @@ pub fn solar_day(
     }
 
     // No complete rise-and-set: classify by where the Sun is mid-day.
+    //
+    // Why the clock midpoint is safe, recorded here so it is not re-litigated.
+    // The midpoint of local midnight to local midnight is solar noon only
+    // where the zone matches its meridian, so the obvious worry is a zone
+    // offset far enough to sample the wrong half of the day. It cannot
+    // mislead, for two reasons together.
+    //
+    // First, this line is reached only when there is no complete rise-and-set
+    // pair even after widening by a day either side. With zero crossings in
+    // the whole widened window the Sun's state is uniform across it, and any
+    // instant inside gives the same answer; the midpoint is then merely
+    // convenient. With a split pair the day is one entering or leaving a
+    // polar regime, and those converge: the last day before polar night has
+    // its only above-horizon stretch around solar noon, and the last day
+    // before polar day its only below-horizon stretch around solar midnight.
+    // So the midpoint has to be wrong by about twelve hours to land on the
+    // wrong side.
+    //
+    // Second, no zone is anywhere near that. The largest standing offset from
+    // a zone's own meridian is about three hours; twelve would be a zone on
+    // the far side of the planet from its clock. Three hours of slack against
+    // a twelve-hour margin is not delicate.
     let noon = start + (end - start) / 2;
     let altitude = eph.altitude(Body::Sun, noon, lat, lon)?;
     Ok(if altitude > SUNRISE_ALTITUDE_DEGREES {

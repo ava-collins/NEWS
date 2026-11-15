@@ -13,6 +13,30 @@ use crate::palette::Palette;
 
 const FALLBACK_SCRIPT: &str = "/assets/main.js";
 
+/// What the page is called, for the tab strip and for link previews. The
+/// title used to open with a bare glyph, which is all a tab shows of it.
+const SITE_NAME: &str = "Sky page";
+
+/// The page's own absolute URL, from `SKY_BASE_URL`, with a trailing slash.
+///
+/// A link preview wants `og:url` and a canonical link, and both must be
+/// absolute. There is no custom domain in v1 and the handler cannot derive
+/// one: the Function URL sits behind CloudFront with origin access control,
+/// which signs the request and therefore cannot forward the viewer's Host. So
+/// it is configuration. An unusable value is dropped rather than emitted,
+/// because a wrong canonical is worse than none.
+pub fn canonical_url(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if !raw.starts_with("https://") && !raw.starts_with("http://") {
+        tracing::warn!("SKY_BASE_URL is not an absolute URL; omitting og:url and the canonical");
+        return None;
+    }
+    Some(format!("{}/", raw.trim_end_matches('/')))
+}
+
 /// The hashed frontend bundle, resolved once at startup.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -111,6 +135,8 @@ struct AspectRow {
 #[template(path = "sky.html")]
 struct Page<'a> {
     title: String,
+    site_name: &'static str,
+    canonical: Option<&'a str>,
     description: String,
     custom_properties: Vec<(String, String)>,
     entry: &'a Entry,
@@ -135,6 +161,7 @@ pub fn document(
     geo_source: GeoSource,
     palette: &Palette,
     entry: &Entry,
+    canonical: Option<&str>,
 ) -> Result<String, askama::Error> {
     let tz = sky.observer.timezone;
     let clock = |t: DateTime<Utc>| t.with_timezone(&tz).format("%H:%M").to_string();
@@ -143,7 +170,7 @@ pub fn document(
     let sun = placed(sky.sun_position);
     let moon = placed(sky.moon_position);
     let title = format!(
-        "{} {} {} · day of {ruler_name}",
+        "{SITE_NAME} · {} {} {}, day of {ruler_name}",
         sun.glyph, sun.sign, sun.degrees
     );
     let description = format!(
@@ -217,6 +244,8 @@ pub fn document(
 
     Page {
         title,
+        site_name: SITE_NAME,
+        canonical,
         description,
         custom_properties: custom_properties(palette),
         entry,
@@ -406,6 +435,28 @@ mod tests {
     }
 
     #[test]
+    fn a_base_url_must_be_absolute_to_be_emitted() {
+        // A relative or malformed canonical is worse than none: it tells every
+        // crawler the wrong address for the page.
+        assert_eq!(
+            canonical_url(Some("https://sky.example")).as_deref(),
+            Some("https://sky.example/")
+        );
+        assert_eq!(
+            canonical_url(Some("  https://sky.example/  ")).as_deref(),
+            Some("https://sky.example/"),
+            "trimmed, and a trailing slash is not doubled"
+        );
+        assert_eq!(
+            canonical_url(Some("http://localhost:3000")).as_deref(),
+            Some("http://localhost:3000/")
+        );
+        for raw in [None, Some(""), Some("   "), Some("sky.example"), Some("/")] {
+            assert_eq!(canonical_url(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
     fn an_unusable_manifest_falls_back() {
         for raw in [
             None,
@@ -543,7 +594,7 @@ mod tests {
         };
         let sky = sky_at(&Siderust, &Moieties::embedded(), observer, at).unwrap();
         let palette = crate::palette::palette_for(sky.solar_altitude);
-        document(&sky, GeoSource::Headers, &palette, &Entry::fallback()).unwrap()
+        document(&sky, GeoSource::Headers, &palette, &Entry::fallback(), None).unwrap()
     }
 
     /// Literal strings, written out once here, so that a wrong display name is
@@ -637,7 +688,7 @@ mod tests {
         };
         let sky = sky_at(&Siderust, &Moieties::embedded(), observer, at).unwrap();
         let palette = crate::palette::palette_for(sky.solar_altitude);
-        let html = document(&sky, GeoSource::Headers, &palette, &Entry::fallback()).unwrap();
+        let html = document(&sky, GeoSource::Headers, &palette, &Entry::fallback(), None).unwrap();
 
         let lunar_text =
             |a: &AspectEvent| format!("{} {} {}", name(a.a), aspect_name(a.aspect), name(a.b));

@@ -20,6 +20,9 @@ use crate::render::{self, Entry};
 pub struct AppState {
     moieties: Moieties,
     entry: Entry,
+    /// The page's own absolute URL, when one is configured; see
+    /// [`render::canonical_url`].
+    canonical: Option<String>,
     now: fn() -> DateTime<Utc>,
     fixed: Option<DateTime<Utc>>,
 }
@@ -30,6 +33,7 @@ impl AppState {
         Self {
             moieties,
             entry,
+            canonical: None,
             now: Utc::now,
             fixed: Some(at),
         }
@@ -41,6 +45,7 @@ impl AppState {
         Self {
             moieties: moieties_from_env(std::env::var("SKY_MOIETIES_TOML").ok().as_deref()),
             entry: Entry::load(std::path::Path::new(&dist)),
+            canonical: render::canonical_url(std::env::var("SKY_BASE_URL").ok().as_deref()),
             now: Utc::now,
             fixed: None,
         }
@@ -48,6 +53,12 @@ impl AppState {
 
     fn instant(&self) -> DateTime<Utc> {
         self.fixed.unwrap_or_else(self.now)
+    }
+
+    /// The same state, answering with `url` as the page's canonical address.
+    pub fn with_canonical(mut self, url: Option<&str>) -> Self {
+        self.canonical = render::canonical_url(url);
+        self
     }
 }
 
@@ -60,7 +71,9 @@ pub fn moieties_from_env(raw: Option<&str>) -> Moieties {
             Moieties::embedded()
         }
         None => {
-            tracing::warn!("SKY_MOIETIES_TOML is unset; using the embedded table");
+            // The normal path: unset is the default, not a problem. As a
+            // warning it was noise in CloudWatch on every cold start.
+            tracing::info!("SKY_MOIETIES_TOML is unset; using the embedded table");
             Moieties::embedded()
         }
     }
@@ -142,7 +155,13 @@ async fn document(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
     };
 
     let palette = palette_for(sky.solar_altitude);
-    match render::document(&sky, geo_source, &palette, &state.entry) {
+    match render::document(
+        &sky,
+        geo_source,
+        &palette,
+        &state.entry,
+        state.canonical.as_deref(),
+    ) {
         Ok(html) => (
             [
                 (

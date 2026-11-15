@@ -73,6 +73,21 @@ describe("Clock", () => {
     expect(container.textContent).toBe("Sunday 15 November 2026, 13:31");
   });
 
+  test("an unknown time zone leaves the server's text and stops ticking", () => {
+    // `timeZone` comes from a CloudFront header by way of the server. Intl
+    // throws RangeError on a zone it does not recognise, and the tick runs
+    // every second for as long as the tab is open.
+    vi.setSystemTime(NOON);
+    const bad = { ...props, timeZone: "Mars/Olympus_Mons" };
+    expect(() => formatLocal(NOON, bad.timeZone)).toThrow();
+    const { container } = render(<Clock {...bad} />);
+    expect(() => {
+      act(() => { vi.advanceTimersByTime(5 * 60_000); });
+    }).not.toThrow();
+    expect(container.textContent).toBe(props.initial);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   test("fades the change when motion is allowed", () => {
     vi.setSystemTime(NOON);
     const { container } = render(<Clock {...props} />);
