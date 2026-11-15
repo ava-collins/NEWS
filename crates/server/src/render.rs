@@ -6,7 +6,7 @@ use std::path::Path;
 use askama::Template;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use skyfield::{AspectEvent, Body, DayLength, PhaseName, Sky, ZodiacPosition};
+use skyfield::{AspectEvent, Band, Body, DayLength, PhaseName, Sky, ZodiacPosition};
 
 use crate::geo::GeoSource;
 use crate::palette::Palette;
@@ -123,8 +123,9 @@ struct Page<'a> {
     place: String,
     estimate_note: Option<&'static str>,
     horizon_rows: Vec<(&'static str, String)>,
-    moon_rows: Vec<(&'static str, String)>,
-    aspects: Vec<AspectRow>,
+    moon_phase: String,
+    prominent: Vec<AspectRow>,
+    lunar: Vec<AspectRow>,
     state_json: String,
 }
 
@@ -169,20 +170,21 @@ pub fn document(
             ("Sun altitude", format!("{:.1}°", sky.solar_altitude)),
         ],
     };
-    let moon_rows = vec![
-        ("Phase", phase(sky.moon.phase_name).to_string()),
-        (
-            "Illumination",
-            format!(
-                "{:.0}% {}",
-                sky.moon.illumination * 100.0,
-                if sky.moon.waxing { "waxing" } else { "waning" }
-            ),
-        ),
-        ("Position", format!("{} {}", moon.sign, moon.degrees)),
-    ];
+    let moon_phase = format!(
+        "{}, {:.0}% illuminated, {}",
+        phase(sky.moon.phase_name),
+        sky.moon.illumination * 100.0,
+        if sky.moon.waxing { "waxing" } else { "waning" }
+    );
 
-    let aspects = sky.aspects.iter().map(|a| aspect_row(a, &clock)).collect();
+    let rows = |band: Band| -> Vec<AspectRow> {
+        sky.aspects
+            .iter()
+            .filter(|a| a.band == band)
+            .map(|a| aspect_row(a, &clock))
+            .collect()
+    };
+    let (prominent, lunar) = (rows(Band::Prominent), rows(Band::Lunar));
 
     let place = format!(
         "{}, {} · {}",
@@ -222,8 +224,9 @@ pub fn document(
         place,
         estimate_note,
         horizon_rows,
-        moon_rows,
-        aspects,
+        moon_phase,
+        prominent,
+        lunar,
         state_json,
     }
     .render()
@@ -366,5 +369,61 @@ mod tests {
             Entry::load(Path::new("/nonexistent-dist")),
             Entry::fallback()
         );
+    }
+
+    /// The text between `<caption>{caption}` and the table's end.
+    fn table_under<'a>(html: &'a str, caption: &str) -> &'a str {
+        let start = html.find(&format!("<caption>{caption}")).expect("caption");
+        &html[start..start + html[start..].find("</table>").expect("table end")]
+    }
+
+    #[test]
+    fn the_register_is_banded_lunar_traffic_under_the_moon_heading() {
+        use chrono::TimeZone;
+        use skyfield::{sky_at, Moieties, Observer, Siderust};
+        let at = Utc.with_ymd_and_hms(2026, 11, 12, 17, 35, 0).unwrap();
+        let observer = Observer {
+            latitude: 40.7,
+            longitude: -74.0,
+            timezone: chrono_tz::America::New_York,
+        };
+        let sky = sky_at(&Siderust, &Moieties::embedded(), observer, at).unwrap();
+        let palette = crate::palette::palette_for(sky.solar_altitude);
+        let html = document(&sky, GeoSource::Headers, &palette, &Entry::fallback()).unwrap();
+
+        let lunar_text = |a: &AspectEvent| format!("{} {:?} {}", name(a.a), a.aspect, name(a.b));
+        let moon = table_under(&html, "Moon, through the day");
+        let main = table_under(&html, "Aspects");
+        let lunar: Vec<_> = sky
+            .aspects
+            .iter()
+            .filter(|a| a.band == Band::Lunar)
+            .collect();
+        let prominent: Vec<_> = sky
+            .aspects
+            .iter()
+            .filter(|a| a.band == Band::Prominent)
+            .collect();
+        assert!(
+            !lunar.is_empty() && !prominent.is_empty(),
+            "fixture has both bands"
+        );
+        for a in &lunar {
+            assert!(
+                moon.contains(&lunar_text(a)),
+                "{a:?} under the Moon heading"
+            );
+            assert!(
+                !main.contains(&lunar_text(a)),
+                "{a:?} not in the main register"
+            );
+        }
+        for a in &prominent {
+            assert!(main.contains(&lunar_text(a)), "{a:?} in the main register");
+            assert!(
+                !moon.contains(&lunar_text(a)),
+                "{a:?} not under the Moon heading"
+            );
+        }
     }
 }

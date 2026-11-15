@@ -32,6 +32,7 @@ table{width:100%;border-collapse:collapse}
 caption{text-align:left;font-size:.85rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:1.5rem 0 .5rem}
 th,td{text-align:left;padding:.3rem .5rem .3rem 0;border-bottom:1px solid var(--sky-rule);font-weight:400}
 th{color:var(--sky-muted)}
+.lunar{opacity:.8;font-size:.9rem}
 .estimated{color:var(--sky-muted);font-size:.9rem}
 @media (max-width:36rem){
 .register table,.register tbody,.register tr,.register th,.register td{display:block}
@@ -57,6 +58,7 @@ th{color:var(--sky-muted)}
 <p>{{ sun.glyph }} Sun in {{ sun.sign }} {{ sun.degrees }}</p>
 <p>{{ moon.glyph }} Moon in {{ moon.sign }} {{ moon.degrees }}</p>
 </div>
+<p class="hour">{{ moon_phase }}</p>
 </section>
 <hr class="horizon">
 <p class="horizon-note">{{ local_time }} &middot; {{ place }}{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
@@ -70,21 +72,24 @@ th{color:var(--sky-muted)}
 </tbody>
 </table>
 <table>
-<caption>Moon, through the day</caption>
-<tbody>
-{%- for row in moon_rows %}
-<tr><th scope="row">{{ row.0 }}</th><td>{{ row.1 }}</td></tr>
-{%- endfor %}
-</tbody>
-</table>
-<table>
 <caption>Aspects</caption>
 <thead><tr><th scope="col">Pair</th><th scope="col">Aspect</th><th scope="col">Orb</th><th scope="col">Exact</th></tr></thead>
 <tbody>
-{%- for a in aspects %}
+{%- for a in prominent %}
 <tr><td>{{ a.pair }}</td><td>{{ a.aspect }}</td><td>{{ a.orb }}</td><td>{{ a.exact }}</td></tr>
 {%- else %}
-<tr><td colspan="4">No aspects within orb.</td></tr>
+<tr><td colspan="4">No slow-planet aspects within orb.</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+<table class="lunar">
+<caption>Moon, through the day</caption>
+<thead><tr><th scope="col">Pair</th><th scope="col">Aspect</th><th scope="col">Orb</th><th scope="col">Exact</th></tr></thead>
+<tbody>
+{%- for a in lunar %}
+<tr><td>{{ a.pair }}</td><td>{{ a.aspect }}</td><td>{{ a.orb }}</td><td>{{ a.exact }}</td></tr>
+{%- else %}
+<tr><td colspan="4">No lunar aspects within orb.</td></tr>
 {%- endfor %}
 </tbody>
 </table>
