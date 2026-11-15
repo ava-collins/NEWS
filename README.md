@@ -61,16 +61,20 @@ altitude does **not** agree well: errors reach 1.27 degrees, from a cause inside
 than an accuracy claim, and the page shows no moonrise or moonset time. The
 accuracy figures above are for ecliptic positions only.
 
-## Supported date range: 1961-01-01 to 2033-09-01
+## Supported date range: 1961-01-04 to 2033-08-29
 
-The service answers for instants from 1961-01-01 (when UTC begins) up to, but
-not including, 2033-09-01. The page itself stays three days inside each end.
-Outside that range it returns `503` with a plain explanation and is never
-cached.
+The page answers for instants from 1961-01-04 up to, but not including,
+2033-08-29. Outside that it returns `503` with a plain explanation and is never
+cached. This is three days inside the engine's own range, which is
+1961-01-01 to 2033-09-01: composing a sky also looks up sunrise and sunset on
+the neighbouring dates, and those lookups would otherwise leave the engine's
+range and report the wrong instant. An instant between the two ranges is one the
+engine could compute but the page refuses on purpose, not a bug.
 
-The upper bound is not astronomical. The theories reach to 2099 and beyond.
-It is `siderust`'s compiled ΔT prediction horizon (2033-10-01 in the current
-release): converting to UT1, which the altitude path needs, uses ΔT, and past
+The engine's lower bound is when UTC begins. Its upper bound is not an
+astronomical limit (the theories reach to 2099 and beyond) but `siderust`'s
+compiled ΔT prediction horizon (2033-10-01 in the current release):
+converting to UT1, which the altitude path needs, uses ΔT, and past
 its horizon the backend **panics** rather than extrapolating. That is why the
 range is enforced rather than advisory.
 

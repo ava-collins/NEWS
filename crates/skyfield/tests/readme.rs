@@ -1,7 +1,7 @@
 //! The README states the supported range and the accuracy it claims; these
 //! tests keep it from drifting away from the code.
 
-use skyfield::{SUPPORTED_FROM, SUPPORTED_UNTIL};
+use skyfield::{SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL, SUPPORTED_FROM, SUPPORTED_UNTIL};
 
 fn readme() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"))
@@ -10,13 +10,20 @@ fn readme() -> String {
 
 #[test]
 fn readme_states_the_supported_range() {
-    let from = SUPPORTED_FROM.format("%Y-%m-%d").to_string();
-    let until = SUPPORTED_UNTIL.format("%Y-%m-%d").to_string();
+    let day = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%d").to_string();
     let readme = readme();
-    assert!(
-        readme.contains(&format!("{from} to {until}")),
-        "README.md must state the supported range as \"{from} to {until}\""
-    );
+    // The page's range, which is what a visitor can test, and the engine's,
+    // which the README names as the wider one.
+    for (label, from, until) in [
+        ("page", SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL),
+        ("engine", SUPPORTED_FROM, SUPPORTED_UNTIL),
+    ] {
+        let range = format!("{} to {}", day(from), day(until));
+        assert!(
+            readme.contains(&range),
+            "README.md must state the {label} range as \"{range}\""
+        );
+    }
 }
 
 #[test]

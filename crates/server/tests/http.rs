@@ -343,3 +343,25 @@ async fn privacy_note_says_no_cookies_and_no_sharing() {
     assert!(body.contains("no cookies"));
     assert!(body.contains("third parties"));
 }
+
+#[tokio::test]
+async fn privacy_note_describes_only_processing_that_exists() {
+    // v1 writes CloudFront access logs and builds nothing on top of them:
+    // no rollup, no job, no read path. The note must not claim otherwise.
+    let body = text(get("/privacy", &[]).await).await.to_lowercase();
+    for claim in ["returning", "across days", "compar"] {
+        assert!(
+            !body.contains(claim),
+            "the note overstates: mentions {claim:?}"
+        );
+    }
+    // What it does say about the log (including the user agent field) rests on
+    // standard access logging being switched on in the stack.
+    let stack = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../infra/lib/sky-stack.ts"
+    ))
+    .expect("infra stack source");
+    assert!(stack.contains("enableLogging: true"));
+    assert!(body.contains("user agent"));
+}
