@@ -90,7 +90,8 @@ The only visitor data kept is CloudFront's access log, which includes IP
 addresses. Nothing processes it: the stack has no schedule, no Athena or Glue
 and no bucket notification, and a test keeps it that way. No cookies, no third
 parties. How long the log is kept, and exactly what it holds, is stated once,
-at `/privacy`, which is the version visitors read. The server's own logs hold
+at `/privacy`, which is the version visitors read and which the page links to
+from the line that says where it thinks you are. The server's own logs hold
 errors and configuration warnings only.
 
 ## Layout
