@@ -6,6 +6,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
 import { Construct } from "constructs";
+import { fileURLToPath } from "node:url";
 import { WEB_DIST_IN_BUNDLE } from "./stage.js";
 
 /**
@@ -25,6 +26,12 @@ export const VIEWER_LOCATION_HEADERS = [
   "CloudFront-Viewer-Time-Zone",
   "CloudFront-Viewer-Country",
 ] as const;
+
+/**
+ * The cell header the edge function derives (see edge/round-viewer-location.js)
+ * and the document cache keys on in place of the raw coordinates.
+ */
+export const CELL_HEADER = "x-sky-cell";
 
 /** The document varies by the minute; see the spec's caching section. */
 export const DOCUMENT_TTL = Duration.seconds(60);
@@ -65,7 +72,11 @@ export class SkyStack extends Stack {
     });
     // Function URLs carry no charge of their own; API Gateway's free tier
     // expires after twelve months.
-    const fnUrl = fn.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
+    const fnUrl = fn.addFunctionUrl({
+      // Not NONE: the URL must be reachable only through CloudFront, or the
+      // viewer headers, the cache and the access logs can all be bypassed.
+      authType: lambda.FunctionUrlAuthType.AWS_IAM,
+    });
 
     const assetBucket = new s3.Bucket(this, "Assets", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -101,10 +112,25 @@ export class SkyStack extends Stack {
       },
     );
 
+    // Rounds the viewer coordinates to a 0.1 degree cell before the cache key
+    // is computed. Without it the key carries unique coordinates and the
+    // document cache can never hit.
+    const roundLocation = new cloudfront.Function(this, "RoundViewerLocation", {
+      comment: "Derive the 0.1 degree location cell for the cache key",
+      runtime: cloudfront.FunctionRuntime.JS_2_0,
+      code: cloudfront.FunctionCode.fromFile({
+        filePath: fileURLToPath(
+          new URL("./edge/round-viewer-location.js", import.meta.url),
+        ),
+      }),
+    });
+
     const documentCache = new cloudfront.CachePolicy(this, "DocumentCache", {
-      comment: "The document: keyed on viewer location, 60 seconds",
+      comment: "The document: keyed on the location cell, 60 seconds",
       headerBehavior: cloudfront.CacheHeaderBehavior.allowList(
-        ...VIEWER_LOCATION_HEADERS,
+        CELL_HEADER,
+        "CloudFront-Viewer-Time-Zone",
+        "CloudFront-Viewer-Country",
       ),
       cookieBehavior: cloudfront.CacheCookieBehavior.none(),
       queryStringBehavior: cloudfront.CacheQueryStringBehavior.none(),
@@ -133,11 +159,17 @@ export class SkyStack extends Stack {
     const distribution = new cloudfront.Distribution(this, "Distribution", {
       comment: "sky page",
       defaultBehavior: {
-        origin: new origins.FunctionUrlOrigin(fnUrl),
+        origin: origins.FunctionUrlOrigin.withOriginAccessControl(fnUrl),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
         cachePolicy: documentCache,
         originRequestPolicy: locationHeaders,
+        functionAssociations: [
+          {
+            function: roundLocation,
+            eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
+          },
+        ],
         compress: true,
       },
       additionalBehaviors: {

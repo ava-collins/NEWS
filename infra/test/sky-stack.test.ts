@@ -1,10 +1,13 @@
 import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, test } from "vitest";
 import {
+  CELL_HEADER,
   LOG_RETENTION_DAYS,
   SkyStack,
   VIEWER_LOCATION_HEADERS,
@@ -15,6 +18,9 @@ import { stageLambdaBundle } from "../lib/stage.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
 
+const edgeFile = fileURLToPath(
+  new URL("../lib/edge/round-viewer-location.js", import.meta.url),
+);
 const TOML = "[moieties]\nsun = 8.0\n";
 
 let dir: string;
@@ -88,7 +94,9 @@ describe("viewer location headers", () => {
     expect(behavior.OriginRequestPolicyId).toEqual({ Ref: policyId });
   });
 
-  test("the document cache is keyed on the same headers, for 60 seconds", () => {
+  // CloudFront builds the key from the raw headers before the handler runs, so
+  // keying on raw coordinates (unique to five decimals) means it never hits.
+  test("the document cache is keyed on the rounded cell, not the raw coordinates, for 60 seconds", () => {
     const id = distribution(template).DefaultCacheBehavior.CachePolicyId.Ref;
     const cfg = template.findResources("AWS::CloudFront::CachePolicy")[id].Properties
       .CachePolicyConfig;
@@ -97,9 +105,107 @@ describe("viewer location headers", () => {
     expect(cfg.MinTTL).toBe(0);
     const params = cfg.ParametersInCacheKeyAndForwardedToOrigin;
     expect(params.HeadersConfig.HeaderBehavior).toBe("whitelist");
-    expect([...params.HeadersConfig.Headers].sort()).toEqual(FOUR);
+    expect([...params.HeadersConfig.Headers].sort()).toEqual(
+      [CELL_HEADER, "CloudFront-Viewer-Country", "CloudFront-Viewer-Time-Zone"].sort(),
+    );
     expect(params.CookiesConfig.CookieBehavior).toBe("none");
     expect(params.QueryStringsConfig.QueryStringBehavior).toBe("none");
+  });
+});
+
+describe("location rounding at the edge", () => {
+  test("a viewer-request function is attached to the document behaviour only", () => {
+    const [fnId, fn] = only(template, "AWS::CloudFront::Function");
+    expect(fn.Properties.FunctionConfig.Runtime).toBe("cloudfront-js-2.0");
+    const d = distribution(template);
+    expect(d.DefaultCacheBehavior.FunctionAssociations).toEqual([
+      { EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": [fnId, "FunctionARN"] } },
+    ]);
+    expect(d.CacheBehaviors[0].FunctionAssociations).toBeUndefined();
+  });
+
+  test("the deployed code is the file the tests below exercise", () => {
+    const [, fn] = only(template, "AWS::CloudFront::Function");
+    expect(fn.Properties.FunctionCode).toBe(readFileSync(edgeFile, "utf8"));
+  });
+
+  type Headers = Record<string, { value: string }>;
+  const run = (headers: Headers): Headers => {
+    const handler = runInNewContext(`${readFileSync(edgeFile, "utf8")}\n;handler`) as (
+      e: Json,
+    ) => Json;
+    return handler({ request: { headers } }).headers;
+  };
+  const cellFor = (lat: string, lon: string): string | undefined =>
+    run({
+      "cloudfront-viewer-latitude": { value: lat },
+      "cloudfront-viewer-longitude": { value: lon },
+    })[CELL_HEADER]?.value;
+
+  // Expected values were printed by the Rust `round_for_cache` itself
+  // (crates/server/src/geo.rs), not derived by hand, so edge and handler agree.
+  const fromRust: [string, string, string][] = [
+    ["40.7128", "-74.0060", "40.7,-74.0"],
+    ["51.5074", "-0.1278", "51.5,-0.1"],
+    ["-33.8688", "151.2093", "-33.9,151.2"],
+    ["35.6762", "139.6503", "35.7,139.7"],
+    ["0.04", "0.04", "0.0,0.0"],
+    ["-0.04", "-0.04", "0.0,0.0"],
+    ["-0.05", "-0.05", "-0.1,-0.1"],
+    ["0.05", "0.05", "0.1,0.1"],
+    ["89.98", "0", "90.0,0.0"],
+    ["-89.98", "0", "-90.0,0.0"],
+    ["95", "0", "90.0,0.0"],
+    ["-95", "0", "-90.0,0.0"],
+    ["0", "179.97", "0.0,180.0"],
+    ["0", "-179.97", "0.0,180.0"],
+    ["0", "179.93", "0.0,179.9"],
+    ["0", "180", "0.0,180.0"],
+    ["0", "-180", "0.0,180.0"],
+    ["0", "179.95", "0.0,180.0"],
+    ["0", "-179.95", "0.0,180.0"],
+    ["0", "190", "0.0,-170.0"],
+    ["0", "-190", "0.0,170.0"],
+    ["0", "540", "0.0,180.0"],
+    ["12.25", "12.35", "12.3,12.4"],
+    ["-12.25", "-12.35", "-12.3,-12.4"],
+    ["64.1466", "-21.9426", "64.1,-21.9"],
+  ];
+  test.each(fromRust)("(%s, %s) is cell %s, as the Rust handler computes", (lat, lon, want) => {
+    expect(cellFor(lat, lon)).toBe(want);
+  });
+
+  test("two nearby visitors share a cell and a distant one does not", () => {
+    expect(cellFor("40.7128", "-74.0060")).toBe(cellFor("40.7391", "-73.9812"));
+    expect(cellFor("40.7128", "-74.0060")).not.toBe(cellFor("51.5074", "-0.1278"));
+  });
+
+  test("the raw viewer headers are left for the handler", () => {
+    const out = run({
+      "cloudfront-viewer-latitude": { value: "40.7128" },
+      "cloudfront-viewer-longitude": { value: "-74.0060" },
+    });
+    expect(out["cloudfront-viewer-latitude"].value).toBe("40.7128");
+    expect(out["cloudfront-viewer-longitude"].value).toBe("-74.0060");
+  });
+
+  test("with no usable coordinates there is no cell", () => {
+    expect(run({})[CELL_HEADER]).toBeUndefined();
+    expect(cellFor("", "")).toBeUndefined();
+    expect(cellFor("abc", "1")).toBeUndefined();
+    expect(cellFor("40.7", "")).toBeUndefined();
+  });
+
+  test("a client-supplied cell cannot choose its own cache entry", () => {
+    const spoofed = { [CELL_HEADER]: { value: "35.7,139.7" } };
+    expect(run(spoofed)[CELL_HEADER]).toBeUndefined();
+    expect(
+      run({
+        ...spoofed,
+        "cloudfront-viewer-latitude": { value: "51.5074" },
+        "cloudfront-viewer-longitude": { value: "-0.1278" },
+      })[CELL_HEADER].value,
+    ).toBe("51.5,-0.1");
   });
 });
 
@@ -119,8 +225,19 @@ describe("lambda", () => {
     expect(props.Runtime).toBe("provided.al2023");
   });
 
-  test("it has a Function URL", () => {
-    template.resourceCountIs("AWS::Lambda::Url", 1);
+  test("it has a Function URL that is not open to the internet", () => {
+    const [, url] = only(template, "AWS::Lambda::Url");
+    expect(url.Properties.AuthType).toBe("AWS_IAM");
+  });
+
+  test("only the CloudFront service may invoke it, from this distribution", () => {
+    const [distId] = only(template, "AWS::CloudFront::Distribution");
+    const perms = Object.values(template.findResources("AWS::Lambda::Permission")) as Json[];
+    expect(perms.length).toBeGreaterThan(0);
+    for (const p of perms) {
+      expect(p.Properties.Principal).toBe("cloudfront.amazonaws.com");
+      expect(JSON.stringify(p.Properties.SourceArn)).toContain(distId);
+    }
   });
 
   test("SKY_MOIETIES_TOML is passed through when set", () => {
@@ -176,14 +293,21 @@ describe("buckets", () => {
     }
   });
 
-  test("the asset bucket is reached through one origin access control, not an identity", () => {
-    template.resourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
+  test("each origin has its own origin access control: s3 for assets, lambda for the function", () => {
+    template.resourceCountIs("AWS::CloudFront::OriginAccessControl", 2);
     template.resourceCountIs("AWS::CloudFront::CloudFrontOriginAccessIdentity", 0);
-    const [oacId, oac] = only(template, "AWS::CloudFront::OriginAccessControl");
-    expect(oac.Properties.OriginAccessControlConfig.OriginAccessControlOriginType).toBe("s3");
-    expect(s3Origin(template).OriginAccessControlId).toEqual({
-      "Fn::GetAtt": [oacId, "Id"],
-    });
+    const oacs = template.findResources("AWS::CloudFront::OriginAccessControl");
+    const typeOf = (id: string): string =>
+      oacs[id].Properties.OriginAccessControlConfig.OriginAccessControlOriginType;
+    const s3 = s3Origin(template).OriginAccessControlId["Fn::GetAtt"][0];
+    expect(typeOf(s3)).toBe("s3");
+    const fnOrigin = (distribution(template).Origins as Json[]).find(
+      (o) => o.CustomOriginConfig,
+    )!;
+    const fnOac = fnOrigin.OriginAccessControlId["Fn::GetAtt"][0];
+    expect(typeOf(fnOac)).toBe("lambda");
+    expect(oacs[fnOac].Properties.OriginAccessControlConfig.SigningBehavior).toBe("always");
+    expect(fnOac).not.toBe(s3);
   });
 
   test("the asset bucket policy admits the CloudFront service for GetObject only", () => {
