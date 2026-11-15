@@ -31,6 +31,10 @@ main{max-width:46rem;margin:0 auto;padding:0 1rem 3rem}
 .positions p{margin:0}
 .horizon{border:0;border-top:1px solid var(--sky-rule);margin:0}
 .horizon-note{color:var(--sky-muted);margin:.75rem 0 1.5rem;font-size:.9rem;letter-spacing:.02em}
+/* Inherit, never a UA default: the browser's link blue is not a colour the
+   palette has cleared against the sky. The privacy note sits on this line
+   because this is the line that says where the page thinks you are. */
+.horizon-note a{color:inherit}
 .register{font-variant-numeric:tabular-nums}
 table{width:100%;border-collapse:collapse}
 caption{text-align:left;font-size:.85rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:1.5rem 0 .5rem}
@@ -70,7 +74,7 @@ tbody th{color:var(--sky-muted);font-size:.9rem;letter-spacing:.02em}
 <p class="hour">{{ moon_phase }}</p>
 </section>
 <hr class="horizon">
-<p class="horizon-note"><span id="sky-clock"><span>{{ local_time }}</span></span> &middot; {{ place }}{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
+<p class="horizon-note"><span id="sky-clock"><span>{{ local_time }}</span></span> &middot; {{ place }} &middot; <a href="/privacy">What this page records</a>{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
 <section class="register">
 <table role="table">
 <caption>Horizon</caption>

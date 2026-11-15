@@ -396,14 +396,18 @@ mod tests {
         out
     }
 
-    /// Every `color:var(--sky-...)` in the stylesheet, in source order.
-    fn colour_variables_on_text(source: &str) -> Vec<&str> {
+    /// The value of every `color:` declaration in the stylesheet, in source
+    /// order. Deliberately every one, not only the `var()` ones: a literal hex
+    /// or a UA default on text evades the palette's guarantee just as surely.
+    fn text_colours(source: &str) -> Vec<&str> {
         let mut out = Vec::new();
         let mut rest = source;
-        while let Some(i) = rest.find("color:var(") {
-            rest = &rest[i + "color:var(".len()..];
-            let end = rest.find(')').expect("a closed var() reference");
-            out.push(&rest[..end]);
+        while let Some(i) = rest.find("color:") {
+            rest = &rest[i + "color:".len()..];
+            let end = rest
+                .find([';', '}'])
+                .expect("a declaration ends at a semicolon or the rule's brace");
+            out.push(rest[..end].trim());
             rest = &rest[end..];
         }
         out
@@ -420,33 +424,38 @@ mod tests {
         use crate::palette::{contrast_ratio, palette_for, Palette, Rgb};
 
         let source = template_without_comments();
-        let used = colour_variables_on_text(&source);
+        let used = text_colours(&source);
         assert!(
-            used.len() >= 5,
-            "found only {} text colours; the scan is not looking",
+            used.len() >= 6,
+            "found only {} colour declarations; the scan is not looking",
             used.len()
         );
-        let from_palette = |name: &str, p: &Palette| -> Rgb {
-            match name {
-                "--sky-text" => p.text,
-                "--sky-muted" => p.muted,
+        // `inherit` resolves to an ancestor's colour, which is itself one of
+        // the two below; it is how the privacy link avoids the browser's
+        // link blue, which the palette has cleared against nothing.
+        let from_palette = |value: &str, p: &Palette| -> Option<Rgb> {
+            match value {
+                "inherit" => None,
+                "var(--sky-text)" => Some(p.text),
+                "var(--sky-muted)" => Some(p.muted),
                 other => panic!(
-                    "the template puts {other} on text, but the palette makes no \
+                    "the template puts `{other}` on text, but the palette makes no \
                      contrast guarantee for it against the sky"
                 ),
             }
         };
-        for name in used {
+        for value in used {
             let mut alt = -90.0;
             while alt <= 90.0 {
                 let p = palette_for(alt);
-                let colour = from_palette(name, &p);
-                for stop in p.stops {
-                    let got = contrast_ratio(colour, stop);
-                    assert!(
-                        got >= 4.5,
-                        "altitude {alt}: {name} on stop {stop:?} is {got:.3}:1"
-                    );
+                if let Some(colour) = from_palette(value, &p) {
+                    for stop in p.stops {
+                        let got = contrast_ratio(colour, stop);
+                        assert!(
+                            got >= 4.5,
+                            "altitude {alt}: {value} on stop {stop:?} is {got:.3}:1"
+                        );
+                    }
                 }
                 alt += 0.5;
             }

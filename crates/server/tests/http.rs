@@ -301,6 +301,21 @@ async fn the_domain_range_decides_not_the_engines() {
 }
 
 #[tokio::test]
+async fn the_document_links_to_the_privacy_note() {
+    // A note no visitor can find discharges nothing. This one was reachable
+    // only by typing the URL: the page carried no link to it at all. It sits
+    // on the location line, which is the line that prompts the question.
+    let readable = visible(&text(get("/", &nyc_headers()).await).await);
+    assert!(
+        readable.contains(r#"href="/privacy""#),
+        "the document must link to the note, with scripts off too: {readable}"
+    );
+    assert!(readable.contains("What this page records"), "{readable}");
+    // And the link resolves, rather than pointing at a route that moved.
+    assert_eq!(get("/privacy", &[]).await.status(), 200);
+}
+
+#[tokio::test]
 async fn privacy_note_states_what_is_logged_and_for_how_long() {
     let res = get("/privacy", &[]).await;
     assert_eq!(res.status(), 200);
