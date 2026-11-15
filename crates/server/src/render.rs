@@ -376,6 +376,103 @@ mod tests {
         );
     }
 
+    /// The template source itself. Two of the tests below read it rather than
+    /// a rendered page, because what they guard is a property of the
+    /// stylesheet: which palette colour lands on text, and whether anything
+    /// multiplies it away.
+    const TEMPLATE: &str = include_str!("../templates/sky.html");
+
+    /// The template with its CSS comments removed, so that prose about a
+    /// declaration is never mistaken for the declaration.
+    fn template_without_comments() -> String {
+        let mut out = String::new();
+        let mut rest = TEMPLATE;
+        while let Some(i) = rest.find("/*") {
+            out.push_str(&rest[..i]);
+            let end = rest[i..].find("*/").expect("a closed CSS comment") + i + 2;
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Every `color:var(--sky-...)` in the stylesheet, in source order.
+    fn colour_variables_on_text(source: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut rest = source;
+        while let Some(i) = rest.find("color:var(") {
+            rest = &rest[i + "color:var(".len()..];
+            let end = rest.find(')').expect("a closed var() reference");
+            out.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        out
+    }
+
+    /// The hole this closes: the palette guaranteed `muted` at 3.0:1 and named
+    /// its test for the large-text floor, while the template put it on the
+    /// planetary-hour line, the location line, every column header and every
+    /// collapsed row label — none of which is large text. Both halves were
+    /// individually reviewed and the gap was between them, so the guard has to
+    /// span both: it reads the colour off the stylesheet and sweeps it.
+    #[test]
+    fn every_colour_the_template_puts_on_text_clears_aa_at_every_altitude() {
+        use crate::palette::{contrast_ratio, palette_for, Palette, Rgb};
+
+        let source = template_without_comments();
+        let used = colour_variables_on_text(&source);
+        assert!(
+            used.len() >= 5,
+            "found only {} text colours; the scan is not looking",
+            used.len()
+        );
+        let from_palette = |name: &str, p: &Palette| -> Rgb {
+            match name {
+                "--sky-text" => p.text,
+                "--sky-muted" => p.muted,
+                other => panic!(
+                    "the template puts {other} on text, but the palette makes no \
+                     contrast guarantee for it against the sky"
+                ),
+            }
+        };
+        for name in used {
+            let mut alt = -90.0;
+            while alt <= 90.0 {
+                let p = palette_for(alt);
+                let colour = from_palette(name, &p);
+                for stop in p.stops {
+                    let got = contrast_ratio(colour, stop);
+                    assert!(
+                        got >= 4.5,
+                        "altitude {alt}: {name} on stop {stop:?} is {got:.3}:1"
+                    );
+                }
+                alt += 0.5;
+            }
+        }
+    }
+
+    /// `.lunar{opacity:.8}` multiplied the computed guarantee away — lunar body
+    /// text to 3.487:1 and lunar column headers to 2.417:1 — without touching
+    /// the palette or any of its tests. Nothing may do that again. The clock's
+    /// fade-in is a keyframe: transient, and off under reduced motion.
+    #[test]
+    fn nothing_in_the_template_applies_opacity_to_text() {
+        let mut seen_keyframe = false;
+        for line in template_without_comments().lines() {
+            if !line.contains("opacity") {
+                continue;
+            }
+            assert!(
+                line.trim_start().starts_with("@keyframes"),
+                "opacity outside a keyframe voids the contrast guarantee: {line}"
+            );
+            seen_keyframe = true;
+        }
+        assert!(seen_keyframe, "no opacity at all: the check is not looking");
+    }
+
     /// The text between `<caption>{caption}` and the table's end.
     fn table_under<'a>(html: &'a str, caption: &str) -> &'a str {
         let start = html.find(&format!("<caption>{caption}")).expect("caption");

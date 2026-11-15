@@ -20,29 +20,34 @@ main{max-width:46rem;margin:0 auto;padding:0 1rem 3rem}
 .celestial{padding:3rem 0 2rem;text-align:center}
 .ruler{font-size:6rem;line-height:1;margin:0}
 .ruler-name{margin:.25rem 0 0;font-size:1.25rem;letter-spacing:.08em;text-transform:uppercase}
-.hour{margin:1rem 0 0;color:var(--sky-muted)}
+/* The quiet tier is typographic first. --sky-muted clears the same 4.5:1 as
+   --sky-text and, where the sky leaves no room above it, is the same colour,
+   so every quiet rule carries its own step in size, weight or tracking and
+   none leans on colour alone. For the same reason no opacity is applied to
+   text anywhere: it multiplies a computed contrast guarantee away. */
+.hour{margin:1rem 0 0;color:var(--sky-muted);font-size:.9rem;letter-spacing:.02em}
 .hour .glyph{font-size:1.75rem;vertical-align:middle}
 .positions{display:flex;justify-content:center;gap:2rem;margin:1.5rem 0 0;flex-wrap:wrap}
 .positions p{margin:0}
 .horizon{border:0;border-top:1px solid var(--sky-rule);margin:0}
-.horizon-note{color:var(--sky-muted);margin:.75rem 0 1.5rem;font-size:.9rem}
+.horizon-note{color:var(--sky-muted);margin:.75rem 0 1.5rem;font-size:.9rem;letter-spacing:.02em}
 .register{font-variant-numeric:tabular-nums}
-.register h2{font-size:.85rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin:1.5rem 0 .5rem}
 table{width:100%;border-collapse:collapse}
 caption{text-align:left;font-size:.85rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:1.5rem 0 .5rem}
 th,td{text-align:left;padding:.3rem .5rem .3rem 0;border-bottom:1px solid var(--sky-rule);font-weight:400}
-th{color:var(--sky-muted)}
-.lunar{opacity:.8;font-size:.9rem}
+thead th{color:var(--sky-muted);font-size:.72rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+tbody th{color:var(--sky-muted);font-size:.9rem;letter-spacing:.02em}
+.lunar{font-size:.9rem;letter-spacing:.01em}
 .clock-tick{animation:clock-fade .6s ease-out}
 @keyframes clock-fade{from{opacity:.3}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.clock-tick{animation:none}}
-.estimated{color:var(--sky-muted);font-size:.9rem}
+.estimated{color:var(--sky-muted);font-size:.85rem;letter-spacing:.02em}
 @media (max-width:36rem){
 .register table,.register tbody,.register tr,.register th,.register td{display:block}
 .register thead{position:absolute;left:-999rem}
 .register tr{padding:.4rem 0;border-bottom:1px solid var(--sky-rule)}
 .register th,.register td{border:0;padding:0}
-.register td[data-label]::before{content:attr(data-label) ": ";color:var(--sky-muted)}
+.register td[data-label]::before{content:attr(data-label) ": ";color:var(--sky-muted);font-size:.72rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
 }
 </style>
 <script type="module" src="{{ entry.script }}"></script>

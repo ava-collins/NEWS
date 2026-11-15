@@ -6,10 +6,16 @@
 //! from the stops until it clears WCAG AA against every stop, and only if the
 //! most extreme text still cannot, the offending stops are moved.
 
-/// Minimum contrast for body text (WCAG AA).
+/// Minimum contrast for text (WCAG AA for normal-size text).
+///
+/// Both [`Palette::text`] and [`Palette::muted`] must clear this. The template
+/// puts `muted` on the planetary-hour line, the location line, every column
+/// header and every collapsed row label, none of which is WCAG large text
+/// (which needs 24px, or 18.66px bold), so a large-text floor of 3.0 would be
+/// a contrast failure on most of the page. The quiet tier is carried by
+/// typography instead — size, weight and tracking — and `muted` differs in
+/// colour only where the sky leaves room above this floor.
 const AA: f64 = 4.5;
-/// Minimum contrast for muted text (WCAG AA large text).
-const AA_LARGE: f64 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgb {
@@ -307,11 +313,15 @@ fn palette_checked(solar_altitude_degrees: f64) -> (Palette, bool) {
 
     let mean_l = stops.iter().map(|&s| to_lab(s).l).sum::<f64>() / 5.0;
     let text_lab = to_lab(text);
-    // Muted: the text eased toward the sky, as far as it can go and stay legible.
+    // Muted: the text eased toward the sky, as far as it can go and still
+    // clear AA for normal text. Where even the first step cannot, `muted`
+    // stays equal to `text` and the typography carries the tier alone; the
+    // loop therefore starts at one step, never at zero, so the fallback is
+    // `text` itself rather than a lossy Oklab round trip of it.
     let mut muted = text;
-    for k in (0..=10).rev() {
+    for k in (1..=10).rev() {
         let cand = from_lab(mix(text_lab, neutral(mean_l), f64::from(k) * 0.04));
-        if min_contrast(cand, &stops) >= AA_LARGE {
+        if min_contrast(cand, &stops) >= AA {
             muted = cand;
             break;
         }
@@ -364,21 +374,63 @@ mod tests {
     }
 
     #[test]
-    fn muted_text_meets_wcag_aa_large_text_minimum() {
+    fn muted_text_meets_wcag_aa_normal_text_minimum() {
         let p = palette_for(30.0);
-        assert!(contrast_ratio(p.muted, p.stops[0]) >= 3.0);
+        let got = contrast_ratio(p.muted, p.stops[0]);
+        assert!(got >= AA, "muted on the zenith stop is {got:.3}:1");
     }
 
+    /// The template puts `--sky-muted` on the planetary-hour line, the location
+    /// line, every column header and every collapsed row label, all at normal
+    /// weight below 24px. None of that is WCAG large text, so this sweep
+    /// asserts the normal-text floor, not the large-text one.
     #[test]
-    fn muted_text_clears_large_text_minimum_at_every_altitude() {
+    fn muted_text_meets_wcag_aa_at_every_altitude() {
+        let mut worst = f64::INFINITY;
         let mut alt = -90.0;
         while alt <= 90.0 {
             let p = palette_for(alt);
             for stop in p.stops {
-                assert!(contrast_ratio(p.muted, stop) >= 3.0, "altitude {alt}");
+                let got = contrast_ratio(p.muted, stop);
+                worst = worst.min(got);
+                assert!(
+                    got >= AA,
+                    "altitude {alt}: muted on stop {stop:?} is {got:.3}:1"
+                );
             }
             alt += 0.5;
         }
+        println!("worst muted contrast across the sweep: {worst:.4}:1");
+    }
+
+    /// The quiet tier is a colour difference only where the sky leaves room
+    /// above AA; elsewhere `muted` is `text` and the typography carries it
+    /// alone. Both halves must actually occur, or one of the two mechanisms is
+    /// untested: a palette that never eased would pass the sweep above while
+    /// silently abolishing the tier.
+    #[test]
+    fn muted_eases_away_from_text_where_the_sky_has_room_and_never_otherwise() {
+        let (mut eased, mut coincident) = (0, 0);
+        let mut alt = -90.0;
+        while alt <= 90.0 {
+            let p = palette_for(alt);
+            if p.muted == p.text {
+                coincident += 1;
+            } else {
+                eased += 1;
+                assert!(
+                    min_contrast(p.muted, &p.stops) < min_contrast(p.text, &p.stops),
+                    "altitude {alt}: eased muted should sit closer to the sky"
+                );
+            }
+            alt += 0.5;
+        }
+        println!(
+            "muted differs from text at {eased} of {} altitudes",
+            eased + coincident
+        );
+        assert!(eased > 100, "eased at only {eased} altitudes");
+        assert!(coincident > 100, "coincided at only {coincident} altitudes");
     }
 
     #[test]
@@ -419,9 +471,14 @@ mod tests {
         assert_eq!((mid.r, mid.g, mid.b), (122, 83, 122));
     }
 
+    /// Where the sky has room, the colour tier is real. At night a light text
+    /// has headroom above AA, so `muted` eases toward the sky; by day it does
+    /// not, and the two coincide (see
+    /// `muted_eases_away_from_text_where_the_sky_has_room_and_never_otherwise`).
     #[test]
-    fn muted_text_is_quieter_than_body_text() {
-        let p = palette_for(30.0);
+    fn muted_text_is_quieter_than_body_text_where_the_sky_allows_it() {
+        let p = palette_for(-30.0);
+        assert_ne!(p.muted, p.text, "night has room for a quieter colour");
         assert!(contrast_ratio(p.muted, p.stops[0]) < contrast_ratio(p.text, p.stops[0]));
     }
 
