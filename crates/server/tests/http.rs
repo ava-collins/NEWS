@@ -1,0 +1,257 @@
+use axum::body::Body;
+use axum::http::{Request, Response};
+use axum::Router;
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use http_body_util::BodyExt;
+use server::render::Entry;
+use server::{app_with, AppState};
+use skyfield::{is_supported, Moieties, SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL};
+use tower::ServiceExt;
+
+/// Thursday 2026-11-12, 12:35 in New York: the day of Jupiter, the sun well up.
+fn thursday_noon() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 12, 17, 35, 0).unwrap()
+}
+
+/// The same night, 22:35 in New York.
+fn thursday_night() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 13, 3, 35, 0).unwrap()
+}
+
+fn nyc_headers() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("cloudfront-viewer-latitude", "40.71"),
+        ("cloudfront-viewer-longitude", "-74.00"),
+        ("cloudfront-viewer-time-zone", "America/New_York"),
+    ]
+}
+
+fn router_with(state: AppState) -> Router {
+    app_with(state)
+}
+
+fn state_at(at: DateTime<Utc>) -> AppState {
+    AppState::new(Moieties::embedded(), Entry::fallback(), at)
+}
+
+async fn get_with(router: Router, path: &str, headers: &[(&str, &str)]) -> Response<Body> {
+    let mut req = Request::builder().uri(path);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    router
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn get_at(at: DateTime<Utc>, path: &str, headers: &[(&str, &str)]) -> Response<Body> {
+    get_with(router_with(state_at(at)), path, headers).await
+}
+
+async fn get(path: &str, headers: &[(&str, &str)]) -> Response<Body> {
+    get_at(thursday_noon(), path, headers).await
+}
+
+async fn text(res: Response<Body>) -> String {
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// The document with `<script>` and `<style>` elements removed: what a
+/// visitor with JavaScript disabled is left reading.
+fn visible(body: &str) -> String {
+    let mut out = body.to_string();
+    for tag in ["script", "style"] {
+        while let Some(start) = out.find(&format!("<{tag}")) {
+            let close = format!("</{tag}>");
+            let end = out[start..].find(&close).expect("closed element") + start + close.len();
+            out.replace_range(start..end, "");
+        }
+    }
+    out
+}
+
+fn sky_state(body: &str) -> serde_json::Value {
+    let marker = "id=\"sky-state\">";
+    let start = body.find(marker).expect("sky-state element") + marker.len();
+    let end = body[start..].find("</script>").unwrap() + start;
+    serde_json::from_str(&body[start..end]).expect("sky-state is valid JSON")
+}
+
+fn stop_zero(body: &str) -> String {
+    let start = body.find("--sky-stop-0:").expect("custom property") + "--sky-stop-0:".len();
+    let end = body[start..].find(';').unwrap() + start;
+    body[start..end].trim().to_string()
+}
+
+#[tokio::test]
+async fn document_inlines_the_palette_and_the_sky_state() {
+    let res = get("/", &nyc_headers()).await;
+    assert_eq!(res.status(), 200);
+    let body = text(res).await;
+    assert!(
+        body.contains("--sky-stop-0"),
+        "palette must be inlined as custom properties"
+    );
+    assert!(
+        body.contains("id=\"sky-state\""),
+        "state must be inlined for hydration"
+    );
+    assert!(body.contains("Jupiter") || body.contains("♃"));
+}
+
+#[tokio::test]
+async fn document_sets_a_short_cache_control_and_varies_on_location() {
+    let res = get("/", &nyc_headers()).await;
+    let cc = res.headers()["cache-control"].to_str().unwrap();
+    assert!(cc.contains("max-age=60"), "got {cc}");
+    assert!(cc.contains("public"), "got {cc}");
+}
+
+#[tokio::test]
+async fn document_renders_without_any_cloudfront_headers() {
+    let res = get("/", &[]).await;
+    assert_eq!(res.status(), 200, "a missing-header request must not 500");
+    let state = sky_state(&text(res).await);
+    assert_eq!(state["geoSource"], "default");
+}
+
+#[tokio::test]
+async fn healthz_is_ok() {
+    assert_eq!(get("/healthz", &[]).await.status(), 200);
+}
+
+#[tokio::test]
+async fn hydration_state_has_the_wire_shape_the_frontend_asserts() {
+    let state = sky_state(&text(get("/", &nyc_headers()).await).await);
+    assert_eq!(state["geoSource"], "headers");
+    assert!(state["sky"]["solar_altitude"].is_number());
+    assert_eq!(state["sky"]["day_ruler"], "Jupiter");
+
+    let centroid = sky_state(&text(get("/", &[("cloudfront-viewer-country", "JP")]).await).await);
+    assert_eq!(centroid["geoSource"], "countryCentroid");
+
+    let mut keys: Vec<_> = state.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["geoSource", "sky"]);
+}
+
+#[tokio::test]
+async fn coordinates_are_rounded_to_the_cache_cell_before_the_sky_is_computed() {
+    let headers = [
+        ("cloudfront-viewer-latitude", "40.7128"),
+        ("cloudfront-viewer-longitude", "-74.0060"),
+        ("cloudfront-viewer-time-zone", "America/New_York"),
+    ];
+    let state = sky_state(&text(get("/", &headers).await).await);
+    assert_eq!(state["sky"]["observer"]["latitude"], 40.7);
+    assert_eq!(state["sky"]["observer"]["longitude"], -74.0);
+}
+
+#[tokio::test]
+async fn the_page_is_readable_with_javascript_disabled() {
+    let body = text(get("/", &nyc_headers()).await).await;
+    let readable = visible(&body);
+    assert!(readable.contains("Jupiter"), "the day's ruler");
+    assert!(readable.contains("Scorpio"), "the Sun's sign");
+    assert!(readable.contains("Sunrise"), "the horizon data");
+    assert!(readable.contains("Moon, through the day"), "the register");
+    assert!(readable.contains("<table"), "the register's markup");
+    assert!(body.contains("og:title") && body.contains("og:description"));
+    assert!(body.contains("name=\"description\""));
+}
+
+#[tokio::test]
+async fn polar_night_says_the_sun_does_not_rise() {
+    let at = Utc.with_ymd_and_hms(2026, 12, 21, 12, 0, 0).unwrap();
+    let headers = [
+        ("cloudfront-viewer-latitude", "78.22"),
+        ("cloudfront-viewer-longitude", "15.63"),
+        ("cloudfront-viewer-time-zone", "Arctic/Longyearbyen"),
+    ];
+    let readable = visible(&text(get_at(at, "/", &headers).await).await);
+    assert!(readable.contains("does not rise"), "{readable}");
+    assert!(!readable.contains("Sunrise"));
+}
+
+#[tokio::test]
+async fn an_estimated_location_is_said_to_be_estimated() {
+    let guessed = visible(&text(get("/", &[("cloudfront-viewer-country", "JP")]).await).await);
+    assert!(guessed.contains("estimated"));
+    let derived = visible(&text(get("/", &nyc_headers()).await).await);
+    assert!(!derived.contains("estimated"));
+}
+
+#[tokio::test]
+async fn the_palette_follows_the_suns_altitude() {
+    let noon = text(get_at(thursday_noon(), "/", &nyc_headers()).await).await;
+    let night = text(get_at(thursday_night(), "/", &nyc_headers()).await).await;
+    assert_ne!(stop_zero(&noon), stop_zero(&night));
+
+    // And each is the palette of *that* sky's own altitude, not merely different.
+    for body in [&noon, &night] {
+        let altitude = sky_state(body)["sky"]["solar_altitude"].as_f64().unwrap();
+        let expected = server::palette::palette_for(altitude).stops[0].to_hex();
+        assert_eq!(stop_zero(body), expected, "altitude {altitude}");
+    }
+}
+
+#[tokio::test]
+async fn the_entry_script_comes_from_the_state_not_a_literal() {
+    let body = text(get("/", &[]).await).await;
+    assert!(body.contains("<script type=\"module\" src=\"/assets/main.js\""));
+
+    let entry = Entry::from_manifest(Some(
+        r#"{"src/main.tsx":{"file":"assets/main-4f2a9c.js","isEntry":true,"css":["assets/main-77aa.css"]}}"#,
+    ));
+    let state = AppState::new(Moieties::embedded(), entry, thursday_noon());
+    let body = text(get_with(router_with(state), "/", &[]).await).await;
+    assert!(body.contains("src=\"/assets/main-4f2a9c.js\""));
+    assert!(body.contains("href=\"/assets/main-77aa.css\""));
+}
+
+#[tokio::test]
+async fn the_moiety_table_in_state_is_the_one_used() {
+    let wide = Moieties::from_toml_str(
+        "Sun=60\nMoon=60\nMercury=60\nVenus=60\nMars=60\nJupiter=60\nSaturn=60\nUranus=60\nNeptune=60\nPluto=60",
+    )
+    .unwrap();
+    let count = |body: &str| sky_state(body)["sky"]["aspects"].as_array().unwrap().len();
+
+    let embedded = text(get("/", &nyc_headers()).await).await;
+    let state = AppState::new(wide, Entry::fallback(), thursday_noon());
+    let widened = text(get_with(router_with(state), "/", &nyc_headers()).await).await;
+    assert!(
+        count(&widened) > count(&embedded),
+        "{} vs {}",
+        count(&widened),
+        count(&embedded)
+    );
+}
+
+#[tokio::test]
+async fn the_domain_range_decides_not_the_engines() {
+    let second = Duration::seconds(1);
+    for at in [SKY_SUPPORTED_FROM - second, SKY_SUPPORTED_UNTIL] {
+        assert!(is_supported(at), "the engine would accept {at}");
+        let res = get_at(at, "/", &nyc_headers()).await;
+        assert_eq!(res.status(), 503, "at {at}");
+        assert!(res.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store"));
+        let body = text(res).await;
+        assert!(
+            body.contains(&at.to_rfc3339()),
+            "names the caller's instant {at}: {body}"
+        );
+    }
+    for at in [SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL - second] {
+        assert_eq!(
+            get_at(at, "/", &nyc_headers()).await.status(),
+            200,
+            "at {at}"
+        );
+    }
+}

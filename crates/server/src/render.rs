@@ -1,0 +1,339 @@
+//! The document: the whole page as server-rendered HTML, checked at compile
+//! time by askama, plus the hydration state and the bundle entry it points at.
+
+use std::path::Path;
+
+use askama::Template;
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use skyfield::{AspectEvent, Body, DayLength, PhaseName, Sky, ZodiacPosition};
+
+use crate::geo::GeoSource;
+use crate::palette::Palette;
+
+const FALLBACK_SCRIPT: &str = "/assets/main.js";
+
+/// The hashed frontend bundle, resolved once at startup.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    script: String,
+    css: Vec<String>,
+}
+
+impl Entry {
+    /// The unhashed path, for when no manifest is available.
+    pub fn fallback() -> Self {
+        Self {
+            script: FALLBACK_SCRIPT.into(),
+            css: Vec::new(),
+        }
+    }
+
+    /// Read `<dist>/.vite/manifest.json`; fall back, with a warning, if it
+    /// is absent or unusable.
+    pub fn load(dist_dir: &Path) -> Self {
+        let path = dist_dir.join(".vite").join("manifest.json");
+        match std::fs::read_to_string(&path) {
+            Ok(raw) => Self::from_manifest(Some(&raw)),
+            Err(e) => {
+                tracing::warn!(
+                    "no frontend manifest at {} ({e}); using {FALLBACK_SCRIPT}",
+                    path.display()
+                );
+                Self::fallback()
+            }
+        }
+    }
+
+    /// Resolve the entry chunk from a Vite manifest's text.
+    pub fn from_manifest(raw: Option<&str>) -> Self {
+        let Some(raw) = raw else {
+            return Self::fallback();
+        };
+        let parsed: Result<serde_json::Value, _> = serde_json::from_str(raw);
+        let entry = parsed.ok().and_then(|v| {
+            v.as_object()?
+                .values()
+                .find(|c| c["isEntry"].as_bool() == Some(true))
+                .cloned()
+        });
+        let Some(entry) = entry else {
+            tracing::warn!("frontend manifest has no entry chunk; using {FALLBACK_SCRIPT}");
+            return Self::fallback();
+        };
+        let Some(file) = entry["file"].as_str() else {
+            tracing::warn!("frontend manifest entry has no file; using {FALLBACK_SCRIPT}");
+            return Self::fallback();
+        };
+        let css = entry["css"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|c| c.as_str()).map(rooted).collect())
+            .unwrap_or_default();
+        Self {
+            script: rooted(file),
+            css,
+        }
+    }
+}
+
+fn rooted(path: &str) -> String {
+    format!("/{}", path.trim_start_matches('/'))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct State<'a> {
+    sky: &'a Sky,
+    geo_source: GeoSource,
+}
+
+struct Hour {
+    glyph: char,
+    name: &'static str,
+    start: String,
+    end: String,
+}
+
+struct Placed {
+    glyph: char,
+    sign: &'static str,
+    degrees: String,
+}
+
+struct AspectRow {
+    pair: String,
+    aspect: String,
+    orb: String,
+    exact: String,
+}
+
+#[derive(Template)]
+#[template(path = "sky.html")]
+struct Page<'a> {
+    title: String,
+    description: String,
+    custom_properties: Vec<(String, String)>,
+    entry: &'a Entry,
+    ruler_glyph: char,
+    ruler_name: &'static str,
+    hour: Option<Hour>,
+    sun: Placed,
+    moon: Placed,
+    local_time: String,
+    place: String,
+    estimate_note: Option<&'static str>,
+    horizon_rows: Vec<(&'static str, String)>,
+    moon_rows: Vec<(&'static str, String)>,
+    aspects: Vec<AspectRow>,
+    state_json: String,
+}
+
+/// Render the whole page.
+pub fn document(
+    sky: &Sky,
+    geo_source: GeoSource,
+    palette: &Palette,
+    entry: &Entry,
+) -> Result<String, askama::Error> {
+    let tz = sky.observer.timezone;
+    let clock = |t: DateTime<Utc>| t.with_timezone(&tz).format("%H:%M").to_string();
+
+    let ruler_name = name(sky.day_ruler);
+    let sun = placed(sky.sun_position);
+    let moon = placed(sky.moon_position);
+    let title = format!(
+        "{} {} {} · day of {ruler_name}",
+        sun.glyph, sun.sign, sun.degrees
+    );
+    let description = format!(
+        "Day of {ruler_name}. Sun in {} {}, Moon in {} {}, {}.",
+        sun.sign,
+        sun.degrees,
+        moon.sign,
+        moon.degrees,
+        phase(sky.moon.phase_name).to_lowercase()
+    );
+
+    let horizon_rows = match sky.day {
+        DayLength::Normal { sunrise, sunset } => vec![
+            ("Sunrise", clock(sunrise)),
+            ("Sunset", clock(sunset)),
+            ("Sun altitude", format!("{:.1}°", sky.solar_altitude)),
+        ],
+        DayLength::PolarDay => vec![
+            ("Sun", "The Sun does not set today.".into()),
+            ("Sun altitude", format!("{:.1}°", sky.solar_altitude)),
+        ],
+        DayLength::PolarNight => vec![
+            ("Sun", "The Sun does not rise today.".into()),
+            ("Sun altitude", format!("{:.1}°", sky.solar_altitude)),
+        ],
+    };
+    let moon_rows = vec![
+        ("Phase", phase(sky.moon.phase_name).to_string()),
+        (
+            "Illumination",
+            format!(
+                "{:.0}% {}",
+                sky.moon.illumination * 100.0,
+                if sky.moon.waxing { "waxing" } else { "waning" }
+            ),
+        ),
+        ("Position", format!("{} {}", moon.sign, moon.degrees)),
+    ];
+
+    let aspects = sky.aspects.iter().map(|a| aspect_row(a, &clock)).collect();
+
+    let place = format!(
+        "{}, {} · {}",
+        deg_dir(sky.observer.latitude, 'N', 'S'),
+        deg_dir(sky.observer.longitude, 'E', 'W'),
+        tz.name()
+    );
+    let estimate_note = match geo_source {
+        GeoSource::Headers => None,
+        GeoSource::CountryCentroid => {
+            Some("Location estimated from your country; the times are for its centre.")
+        }
+        GeoSource::Default => Some("Location estimated: none was available, so Greenwich is used."),
+    };
+
+    let state = State { sky, geo_source };
+    let state_json = escape_json(
+        &serde_json::to_string(&state).map_err(|e| askama::Error::Custom(Box::new(e)))?,
+    );
+
+    Page {
+        title,
+        description,
+        custom_properties: custom_properties(palette),
+        entry,
+        ruler_glyph: glyph(sky.day_ruler),
+        ruler_name,
+        hour: sky.current_hour.as_ref().map(|h| Hour {
+            glyph: glyph(h.ruler),
+            name: name(h.ruler),
+            start: clock(h.start),
+            end: clock(h.end),
+        }),
+        sun,
+        moon,
+        local_time: sky.local_time.format("%A %-d %B %Y, %H:%M").to_string(),
+        place,
+        estimate_note,
+        horizon_rows,
+        moon_rows,
+        aspects,
+        state_json,
+    }
+    .render()
+}
+
+fn custom_properties(p: &Palette) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = p
+        .stops
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (format!("--sky-stop-{i}"), s.to_hex()))
+        .collect();
+    out.push(("--sky-text".into(), p.text.to_hex()));
+    out.push(("--sky-muted".into(), p.muted.to_hex()));
+    out.push(("--sky-rule".into(), p.rule.to_hex()));
+    out
+}
+
+/// JSON safe to put inside a `<script>` element: no `<` can open `</script>`
+/// or `<!--`, and the two line separators JavaScript treats as newlines are
+/// escaped too.
+fn escape_json(json: &str) -> String {
+    json.replace('<', "\\u003c")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+fn deg_dir(v: f64, pos: char, neg: char) -> String {
+    format!("{:.1}°{}", v.abs(), if v < 0.0 { neg } else { pos })
+}
+
+fn placed(z: ZodiacPosition) -> Placed {
+    Placed {
+        glyph: z.sign.glyph(),
+        sign: sign_name(z),
+        degrees: format!("{}°{:02}′", z.degrees, z.minutes),
+    }
+}
+
+fn sign_name(z: ZodiacPosition) -> &'static str {
+    use skyfield::Sign::*;
+    match z.sign {
+        Aries => "Aries",
+        Taurus => "Taurus",
+        Gemini => "Gemini",
+        Cancer => "Cancer",
+        Leo => "Leo",
+        Virgo => "Virgo",
+        Libra => "Libra",
+        Scorpio => "Scorpio",
+        Sagittarius => "Sagittarius",
+        Capricorn => "Capricorn",
+        Aquarius => "Aquarius",
+        Pisces => "Pisces",
+    }
+}
+
+fn aspect_row(a: &AspectEvent, clock: &dyn Fn(DateTime<Utc>) -> String) -> AspectRow {
+    AspectRow {
+        pair: format!("{} {} {}", glyph(a.a), a.aspect.glyph(), glyph(a.b)),
+        aspect: format!("{} {:?} {}", name(a.a), a.aspect, name(a.b)),
+        orb: format!(
+            "{}°{:02}′ {}",
+            a.orb_now.trunc(),
+            (a.orb_now.fract() * 60.0) as u8,
+            if a.applying { "applying" } else { "separating" }
+        ),
+        exact: a.exact.map_or_else(|| "–".into(), clock),
+    }
+}
+
+fn phase(p: PhaseName) -> &'static str {
+    match p {
+        PhaseName::New => "New",
+        PhaseName::WaxingCrescent => "Waxing crescent",
+        PhaseName::FirstQuarter => "First quarter",
+        PhaseName::WaxingGibbous => "Waxing gibbous",
+        PhaseName::Full => "Full",
+        PhaseName::WaningGibbous => "Waning gibbous",
+        PhaseName::LastQuarter => "Last quarter",
+        PhaseName::WaningCrescent => "Waning crescent",
+    }
+}
+
+fn name(b: Body) -> &'static str {
+    match b {
+        Body::Sun => "Sun",
+        Body::Moon => "Moon",
+        Body::Mercury => "Mercury",
+        Body::Venus => "Venus",
+        Body::Mars => "Mars",
+        Body::Jupiter => "Jupiter",
+        Body::Saturn => "Saturn",
+        Body::Uranus => "Uranus",
+        Body::Neptune => "Neptune",
+        Body::Pluto => "Pluto",
+    }
+}
+
+fn glyph(b: Body) -> char {
+    match b {
+        Body::Sun => '\u{2609}',
+        Body::Moon => '\u{263D}',
+        Body::Mercury => '\u{263F}',
+        Body::Venus => '\u{2640}',
+        Body::Mars => '\u{2642}',
+        Body::Jupiter => '\u{2643}',
+        Body::Saturn => '\u{2644}',
+        Body::Uranus => '\u{2645}',
+        Body::Neptune => '\u{2646}',
+        Body::Pluto => '\u{2647}',
+    }
+}

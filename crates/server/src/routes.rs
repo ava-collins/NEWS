@@ -1,0 +1,138 @@
+//! The axum router: the document, and a health check.
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use chrono::{DateTime, Utc};
+use skyfield::{
+    sky_at, EphemerisError, Moieties, Siderust, SKY_SUPPORTED_FROM, SKY_SUPPORTED_UNTIL,
+};
+
+use crate::geo::{observer_from_headers, round_for_cache};
+use crate::palette::palette_for;
+use crate::render::{self, Entry};
+
+/// Shared by every request; built once at startup.
+pub struct AppState {
+    moieties: Moieties,
+    entry: Entry,
+    now: fn() -> DateTime<Utc>,
+    fixed: Option<DateTime<Utc>>,
+}
+
+impl AppState {
+    /// State that answers for the fixed instant `at`, for tests.
+    pub fn new(moieties: Moieties, entry: Entry, at: DateTime<Utc>) -> Self {
+        Self {
+            moieties,
+            entry,
+            now: Utc::now,
+            fixed: Some(at),
+        }
+    }
+
+    /// State for the real clock, reading the environment once.
+    pub fn from_env() -> Self {
+        let dist = std::env::var("WEB_DIST").unwrap_or_else(|_| "web/dist".into());
+        Self {
+            moieties: moieties_from_env(std::env::var("SKY_MOIETIES_TOML").ok().as_deref()),
+            entry: Entry::load(std::path::Path::new(&dist)),
+            now: Utc::now,
+            fixed: None,
+        }
+    }
+
+    fn instant(&self) -> DateTime<Utc> {
+        self.fixed.unwrap_or_else(self.now)
+    }
+}
+
+/// The override table when `raw` is set and parses; the embedded one otherwise.
+pub fn moieties_from_env(raw: Option<&str>) -> Moieties {
+    match raw.map(Moieties::from_toml_str) {
+        Some(Ok(m)) => m,
+        Some(Err(e)) => {
+            tracing::warn!("SKY_MOIETIES_TOML is unusable ({e:?}); using the embedded table");
+            Moieties::embedded()
+        }
+        None => {
+            tracing::warn!("SKY_MOIETIES_TOML is unset; using the embedded table");
+            Moieties::embedded()
+        }
+    }
+}
+
+/// The router for the real environment.
+pub fn app() -> Router {
+    app_with(AppState::from_env())
+}
+
+/// The router over explicit state.
+pub fn app_with(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(document))
+        .route("/healthz", get(|| async { "ok" }))
+        .with_state(Arc::new(state))
+}
+
+async fn document(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let (mut observer, geo_source) = observer_from_headers(&headers);
+    (observer.latitude, observer.longitude) =
+        round_for_cache(observer.latitude, observer.longitude);
+    let at = state.instant();
+
+    // `sky_at` validates against the domain's range and reports the caller's
+    // instant, so its error is the one to branch on.
+    let sky = match sky_at(&Siderust, &state.moieties, observer, at) {
+        Ok(sky) => sky,
+        Err(EphemerisError::OutOfRange(when)) => {
+            let body = format!(
+                "The sky is only computed from {} to {}; {} is outside that range.\n",
+                SKY_SUPPORTED_FROM.to_rfc3339(),
+                SKY_SUPPORTED_UNTIL.to_rfc3339(),
+                when.to_rfc3339()
+            );
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CACHE_CONTROL, "no-store")],
+                body,
+            )
+                .into_response();
+        }
+        Err(e) => {
+            tracing::error!("sky computation failed: {e:?}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CACHE_CONTROL, "no-store")],
+                "The sky could not be computed.\n",
+            )
+                .into_response();
+        }
+    };
+
+    let palette = palette_for(sky.solar_altitude);
+    match render::document(&sky, geo_source, &palette, &state.entry) {
+        Ok(html) => (
+            [
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=60"),
+                ),
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/html; charset=utf-8"),
+                ),
+            ],
+            html,
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::error!("render failed: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
