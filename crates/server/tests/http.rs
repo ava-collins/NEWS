@@ -222,6 +222,16 @@ async fn the_page_is_worth_pasting_into_a_link_preview() {
     ] {
         assert!(body.contains(tag), "missing {tag}");
     }
+    // A preview card shows og:site_name beside og:title, so the title there
+    // is the sky alone rather than "Sky page" twice over.
+    assert!(
+        body.contains(r#"og:title" content="#) && body.contains("day of Jupiter"),
+        "og:title should carry the sky: {body}"
+    );
+    assert!(
+        !body.contains(r#"og:title" content="Sky page"#),
+        "og:title should not repeat the site name shown beside it: {body}"
+    );
     // With no address configured there is no canonical, rather than a wrong
     // one; see `render::canonical_url`.
     assert!(!body.contains("og:url"), "{body}");

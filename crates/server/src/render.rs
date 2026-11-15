@@ -135,6 +135,7 @@ struct AspectRow {
 #[template(path = "sky.html")]
 struct Page<'a> {
     title: String,
+    headline: String,
     site_name: &'static str,
     canonical: Option<&'a str>,
     description: String,
@@ -169,10 +170,15 @@ pub fn document(
     let ruler_name = name(sky.day_ruler);
     let sun = placed(sky.sun_position);
     let moon = placed(sky.moon_position);
-    let title = format!(
-        "{SITE_NAME} · {} {} {}, day of {ruler_name}",
+    // The headline is the sky; the title prefixes the site's name because a
+    // tab strip shows only the first few characters and the glyph alone said
+    // nothing. A preview card shows `og:site_name` beside `og:title`, so the
+    // headline goes there unprefixed rather than saying "Sky page" twice.
+    let headline = format!(
+        "{} {} {}, day of {ruler_name}",
         sun.glyph, sun.sign, sun.degrees
     );
+    let title = format!("{SITE_NAME} · {headline}");
     let description = format!(
         "Day of {ruler_name}. Sun in {} {}, Moon in {} {}, {}.",
         sun.sign,
@@ -244,6 +250,7 @@ pub fn document(
 
     Page {
         title,
+        headline,
         site_name: SITE_NAME,
         canonical,
         description,
