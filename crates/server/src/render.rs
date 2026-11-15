@@ -502,15 +502,25 @@ mod tests {
     /// The value of every `color:` declaration in the stylesheet, in source
     /// order. Deliberately every one, not only the `var()` ones: a literal hex
     /// or a UA default on text evades the palette's guarantee just as surely.
+    ///
+    /// A declaration starts after `{`, `;` or whitespace, which is what keeps
+    /// `background-color` and `border-color` — neither of which is text — out
+    /// of the list.
     fn text_colours(source: &str) -> Vec<&str> {
         let mut out = Vec::new();
         let mut rest = source;
+        let mut at_declaration_start = true;
         while let Some(i) = rest.find("color:") {
+            let starts_here = at_declaration_start && i == 0
+                || i > 0 && matches!(rest.as_bytes()[i - 1], b'{' | b';' | b' ' | b'\n');
             rest = &rest[i + "color:".len()..];
+            at_declaration_start = false;
             let end = rest
                 .find([';', '}'])
                 .expect("a declaration ends at a semicolon or the rule's brace");
-            out.push(rest[..end].trim());
+            if starts_here {
+                out.push(rest[..end].trim());
+            }
             rest = &rest[end..];
         }
         out
@@ -528,10 +538,14 @@ mod tests {
 
         let source = template_without_comments();
         let used = text_colours(&source);
+        // Eight declarations today: the body, the planetary-hour and
+        // moon-phase line, the location line, the privacy link, the two kinds
+        // of table header, the estimate note and the collapsed row label. The
+        // count is a floor, so adding a quiet rule does not fail here — but a
+        // scan that stopped finding them would.
         assert!(
-            used.len() >= 6,
-            "found only {} colour declarations; the scan is not looking",
-            used.len()
+            used.len() >= 8 && used.contains(&"var(--sky-text)") && used.contains(&"inherit"),
+            "the scan is not looking: {used:?}"
         );
         // `inherit` resolves to an ancestor's colour, which is itself one of
         // the two below; it is how the privacy link avoids the browser's
