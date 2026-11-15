@@ -312,8 +312,23 @@ fn a_perfection_on_the_near_side_of_a_station_is_not_missed() {
 /// asserted here is looser than the budget so that a loaded machine does not
 /// fail the suite, and what it really guards against is a regression of the
 /// order of the 523 ms the first draft cost. See the task 5 report.
+///
+/// It used to be `#[ignore]`d, which meant the measurement that chose the
+/// plus-or-minus-twelve-hour window was guarded by nothing CI ran. It is no
+/// longer skipped, so the budget has to suit whichever profile is running.
+/// Measured on this machine: 77 ms optimised, 1.68 s unoptimised — about
+/// twenty-two times slower, which is ordinary for floating-point work with no
+/// inlining. The debug bound is therefore scaled, with headroom for a loaded
+/// runner; it still catches the order of regression this test exists for (the
+/// 523 ms first draft would be some 11 s here). `cargo test --release` holds
+/// the real budget.
+const FIRST_PAINT_BUDGET: std::time::Duration = if cfg!(debug_assertions) {
+    std::time::Duration::from_millis(5_000)
+} else {
+    std::time::Duration::from_millis(200)
+};
+
 #[test]
-#[ignore = "timing; run with: cargo test --release -p skyfield --test aspects -- --ignored --nocapture"]
 fn aspects_for_a_day_stays_inside_the_first_paint_budget() {
     let m = Moieties::embedded();
     aspects_for(&Siderust, &m, today(), 24).unwrap();
@@ -323,6 +338,14 @@ fn aspects_for_a_day_stays_inside_the_first_paint_budget() {
         aspects_for(&Siderust, &m, today() + Duration::minutes(i), 24).unwrap();
     }
     let each = start.elapsed() / runs as u32;
-    println!("aspects_for(window_hours = 24): {each:?} per call");
-    assert!(each < std::time::Duration::from_millis(200), "{each:?}");
+    println!(
+        "aspects_for(window_hours = 24): {each:?} per call (budget {FIRST_PAINT_BUDGET:?}, \
+         {} profile)",
+        if cfg!(debug_assertions) {
+            "unoptimised"
+        } else {
+            "optimised"
+        }
+    );
+    assert!(each < FIRST_PAINT_BUDGET, "{each:?}");
 }

@@ -27,3 +27,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint --workspaces
+      # Both workspaces' suites: the web tests, and the infra tests that hold
+      # the edge-to-Rust cache-key parity table and the `minTtl: 0` the
+      # `no-store` safety net depends on. Without this step they never run.
+      - run: npm test --workspaces
