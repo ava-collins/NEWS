@@ -1,0 +1,267 @@
+{
+  "comment": [
+    "Apparent topocentric azimuth and elevation of the Sun and Moon from the JPL",
+    "Horizons API. This is the oracle for the altitude VALUE returned by",
+    "Ephemeris::altitude; the structural altitude tests elsewhere cannot catch a",
+    "systematic offset.",
+    "",
+    "Horizons reports these as 'Azi_(a-app), Elev_(a-app)' (quantity 4): airless",
+    "apparent azimuth and elevation of the target centre, compensated for",
+    "light-time, light deflection, stellar aberration, precession and nutation,",
+    "measured from the local geodetic horizon. Units: degrees.",
+    "",
+    "REFRACTION: disabled in the query with APPARENT='AIRLESS' (also the Horizons",
+    "default; the response header confirms 'Atmos refraction: NO (AIRLESS)'). The",
+    "siderust engine applies no refraction, so the two are directly comparable at",
+    "every altitude, including near and below the horizon.",
+    "",
+    "REGENERATING: for each (site, body) pair below issue one GET against the",
+    "endpoint with the query parameters in 'query', substituting the body's",
+    "COMMAND code from 'body_command_codes' and SITE_COORD as",
+    "'<longitude>,<latitude>,0' (east-positive degrees, height in km). Parse the",
+    "CSV rows between $$SOE and $$EOE; the two numeric columns after the",
+    "date and the two flag columns are azimuth and elevation. TLIST holds the",
+    "instants in 'instants' (UT)."
+  ],
+  "endpoint": "https://ssd.jpl.nasa.gov/api/horizons.api",
+  "query": {
+    "format": "text",
+    "COMMAND": "'<body code>'",
+    "OBJ_DATA": "'NO'",
+    "MAKE_EPHEM": "'YES'",
+    "EPHEM_TYPE": "'OBSERVER'",
+    "CENTER": "'coord@399'",
+    "COORD_TYPE": "'GEODETIC'",
+    "SITE_COORD": "'<longitude>,<latitude>,0'",
+    "TIME_TYPE": "'UT'",
+    "QUANTITIES": "'4'",
+    "ANG_FORMAT": "'DEG'",
+    "CSV_FORMAT": "'YES'",
+    "APPARENT": "'AIRLESS'",
+    "TLIST": "'1995-05-10 03:00' '2008-09-23 12:00' '2017-12-01 18:30' '2026-11-12 11:00' '2026-11-12 21:30' '2030-06-15 06:15'"
+  },
+  "body_command_codes": {
+    "Sun": "10",
+    "Moon": "301"
+  },
+  "retrieved": "2026-11-13",
+  "horizons_api_version": "1.2",
+  "cases": [
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Sun",
+      "instant": "1995-05-10T03:00:00Z",
+      "azimuth": 329.930934,
+      "elevation": -26.226109
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Sun",
+      "instant": "2008-09-23T12:00:00Z",
+      "azimuth": 102.175668,
+      "elevation": 13.279768
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Sun",
+      "instant": "2017-12-01T18:30:00Z",
+      "azimuth": 206.373755,
+      "elevation": 22.805754
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Sun",
+      "instant": "2026-11-12T11:00:00Z",
+      "azimuth": 106.713949,
+      "elevation": -7.850819
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Sun",
+      "instant": "2026-11-12T21:30:00Z",
+      "azimuth": 245.166286,
+      "elevation": 0.992345
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Sun",
+      "instant": "2030-06-15T06:15:00Z",
+      "azimuth": 19.639034,
+      "elevation": -23.431648
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Moon",
+      "instant": "1995-05-10T03:00:00Z",
+      "azimuth": 226.616241,
+      "elevation": 40.216698
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Moon",
+      "instant": "2008-09-23T12:00:00Z",
+      "azimuth": 177.190631,
+      "elevation": 73.845137
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Moon",
+      "instant": "2017-12-01T18:30:00Z",
+      "azimuth": 55.076847,
+      "elevation": -20.455863
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Moon",
+      "instant": "2026-11-12T11:00:00Z",
+      "azimuth": 93.439472,
+      "elevation": -41.983983
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Moon",
+      "instant": "2026-11-12T21:30:00Z",
+      "azimuth": 207.456437,
+      "elevation": 15.443456
+    },
+    {
+      "site": "New York",
+      "latitude": 40.7128,
+      "longitude": -74.006,
+      "body": "Moon",
+      "instant": "2030-06-15T06:15:00Z",
+      "azimuth": 207.314339,
+      "elevation": 20.615569
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Sun",
+      "instant": "1995-05-10T03:00:00Z",
+      "azimuth": 339.676696,
+      "elevation": 36.131436
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Sun",
+      "instant": "2008-09-23T12:00:00Z",
+      "azimuth": 221.971485,
+      "elevation": -47.53208
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Sun",
+      "instant": "2017-12-01T18:30:00Z",
+      "azimuth": 118.360902,
+      "elevation": -2.161402
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Sun",
+      "instant": "2026-11-12T11:00:00Z",
+      "azimuth": 222.70465,
+      "elevation": -25.934486
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Sun",
+      "instant": "2026-11-12T21:30:00Z",
+      "azimuth": 90.588936,
+      "elevation": 32.539839
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Sun",
+      "instant": "2030-06-15T06:15:00Z",
+      "azimuth": 303.307601,
+      "elevation": 5.952148
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Moon",
+      "instant": "1995-05-10T03:00:00Z",
+      "azimuth": 94.809812,
+      "elevation": -11.546247
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Moon",
+      "instant": "2008-09-23T12:00:00Z",
+      "azimuth": 91.148549,
+      "elevation": -51.217673
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Moon",
+      "instant": "2017-12-01T18:30:00Z",
+      "azimuth": 275.306938,
+      "elevation": -12.981041
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Moon",
+      "instant": "2026-11-12T11:00:00Z",
+      "azimuth": 240.014069,
+      "elevation": 4.418253
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Moon",
+      "instant": "2026-11-12T21:30:00Z",
+      "azimuth": 120.783044,
+      "elevation": 3.057247
+    },
+    {
+      "site": "Sydney",
+      "latitude": -33.8688,
+      "longitude": 151.2093,
+      "body": "Moon",
+      "instant": "2030-06-15T06:15:00Z",
+      "azimuth": 118.243913,
+      "elevation": -1.667739
+    }
+  ]
+}

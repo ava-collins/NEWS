@@ -1,0 +1,25 @@
+# Orb moieties (half-orbs) in degrees, one per body.
+#
+# The orb for a pair of bodies is the sum of their two moieties, and the aspect
+# type does not modify it: a Sun-Moon square and a Sun-Moon trine both take
+# 13.5 degrees, while Mercury-Saturn takes 8.0 either way.
+#
+# These are configuration rather than constants because the scheme is contested
+# among practitioners and is meant to be tunable against real days. The values
+# below are the traditional (Lilly) full orbs, halved. The outer planets have no
+# traditional moiety, never having been known to those sources; the 2.5 degrees
+# assigned to them is a modern convention, kept deliberately tight because their
+# slow motion would otherwise hold them in orb for months.
+#
+# Every key in `Body::ALL` must appear here, spelled as the enum variant is.
+
+Sun = 7.5
+Moon = 6.0
+Mercury = 3.5
+Venus = 3.5
+Mars = 3.5
+Jupiter = 4.5
+Saturn = 4.5
+Uranus = 2.5
+Neptune = 2.5
+Pluto = 2.5

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<meta name="description" content="{{ description }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{{ site_name }}">
+<meta property="og:title" content="{{ headline }}">
+<meta property="og:description" content="{{ description }}">
+{%- if let Some(url) = canonical %}
+<meta property="og:url" content="{{ url }}">
+<link rel="canonical" href="{{ url }}">
+{%- endif %}
+<style>
+:root{
+{%- for (name, value) in custom_properties %}
+{{ name }}: {{ value }};
+{%- endfor %}
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--sky-text);font:1rem/1.5 system-ui,sans-serif;background:linear-gradient(180deg,var(--sky-stop-0),var(--sky-stop-1),var(--sky-stop-2),var(--sky-stop-3),var(--sky-stop-4))}
+main{max-width:46rem;margin:0 auto;padding:0 1rem 3rem}
+.celestial{padding:3rem 0 2rem;text-align:center}
+.ruler{font-size:6rem;line-height:1;margin:0}
+.ruler-name{margin:.25rem 0 0;font-size:1.25rem;letter-spacing:.08em;text-transform:uppercase}
+/* The quiet tier is typographic first. --sky-muted clears the same 4.5:1 as
+   --sky-text and, where the sky leaves no room above it, is the same colour,
+   so every quiet rule carries its own step in size, weight or tracking and
+   none leans on colour alone. For the same reason no opacity is applied to
+   text anywhere: it multiplies a computed contrast guarantee away. */
+.hour{margin:1rem 0 0;color:var(--sky-muted);font-size:.9rem;letter-spacing:.02em}
+.hour .glyph{font-size:1.75rem;vertical-align:middle}
+.positions{display:flex;justify-content:center;gap:2rem;margin:1.5rem 0 0;flex-wrap:wrap}
+.positions p{margin:0}
+.horizon{border:0;border-top:1px solid var(--sky-rule);margin:0}
+.horizon-note{color:var(--sky-muted);margin:.75rem 0 1.5rem;font-size:.9rem;letter-spacing:.02em}
+/* Inherit, never a UA default: the browser's link blue is not a colour the
+   palette has cleared against the sky. The privacy note sits on this line
+   because this is the line that says where the page thinks you are. */
+.horizon-note a{color:inherit}
+.register{font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse}
+caption{text-align:left;font-size:.85rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:1.5rem 0 .5rem}
+th,td{text-align:left;padding:.3rem .5rem .3rem 0;border-bottom:1px solid var(--sky-rule);font-weight:400}
+thead th{color:var(--sky-muted);font-size:.72rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+tbody th{color:var(--sky-muted);font-size:.9rem;letter-spacing:.02em}
+.lunar{font-size:.9rem;letter-spacing:.01em}
+.clock-tick{animation:clock-fade .6s ease-out}
+@keyframes clock-fade{from{opacity:.3}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.clock-tick{animation:none}}
+.estimated{color:var(--sky-muted);font-size:.85rem;letter-spacing:.02em}
+@media (max-width:36rem){
+.register table,.register tbody,.register tr,.register th,.register td{display:block}
+.register thead{position:absolute;left:-999rem}
+.register tr{padding:.4rem 0;border-bottom:1px solid var(--sky-rule)}
+.register th,.register td{border:0;padding:0}
+.register td[data-label]::before{content:attr(data-label) ": ";color:var(--sky-muted);font-size:.72rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+}
+</style>
+<script type="module" src="{{ entry.script }}"></script>
+{%- for href in entry.css %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endfor %}
+</head>
+<body>
+<main>
+<section class="celestial">
+<p class="ruler" aria-hidden="true">{{ ruler_glyph }}</p>
+<h1 class="ruler-name">{{ ruler_name }}</h1>
+{%- if let Some(h) = hour %}
+<p class="hour"><span class="glyph" aria-hidden="true">{{ h.glyph }}</span> Hour of {{ h.name }}, {{ h.start }} to {{ h.end }}</p>
+{%- endif %}
+<div class="positions">
+<p>{{ sun.glyph }} Sun in {{ sun.sign }} {{ sun.degrees }}</p>
+<p>{{ moon.glyph }} Moon in {{ moon.sign }} {{ moon.degrees }}</p>
+</div>
+<p class="hour">{{ moon_phase }}</p>
+</section>
+<hr class="horizon">
+<p class="horizon-note"><span id="sky-clock"><span>{{ local_time }}</span></span> &middot; {{ place }} &middot; <a href="/privacy">What this page records</a>{% if let Some(note) = estimate_note %}<br><span class="estimated">{{ note }}</span>{% endif %}</p>
+<section class="register">
+<table role="table">
+<caption>Horizon</caption>
+<tbody role="rowgroup">
+{%- for row in horizon_rows %}
+<tr role="row"><th role="rowheader" scope="row">{{ row.0 }}</th><td role="cell">{{ row.1 }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+<table role="table">
+<caption>Aspects</caption>
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Pair</th><th role="columnheader" scope="col">Aspect</th><th role="columnheader" scope="col">Orb</th><th role="columnheader" scope="col">Exact</th></tr></thead>
+<tbody role="rowgroup">
+{%- for a in prominent %}
+<tr role="row"><td role="cell" data-label="Pair">{{ a.pair }}</td><td role="cell" data-label="Aspect">{{ a.aspect }}</td><td role="cell" data-label="Orb">{{ a.orb }}</td><td role="cell" data-label="Exact">{{ a.exact }}</td></tr>
+{%- else %}
+<tr role="row"><td role="cell" colspan="4">No slow-planet aspects within orb.</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+<table role="table" class="lunar">
+<caption>Moon, through the day</caption>
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Pair</th><th role="columnheader" scope="col">Aspect</th><th role="columnheader" scope="col">Orb</th><th role="columnheader" scope="col">Exact</th></tr></thead>
+<tbody role="rowgroup">
+{%- for a in lunar %}
+<tr role="row"><td role="cell" data-label="Pair">{{ a.pair }}</td><td role="cell" data-label="Aspect">{{ a.aspect }}</td><td role="cell" data-label="Orb">{{ a.orb }}</td><td role="cell" data-label="Exact">{{ a.exact }}</td></tr>
+{%- else %}
+<tr role="row"><td role="cell" colspan="4">No lunar aspects within orb.</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</section>
+</main>
+<script type="application/json" id="sky-state">{{ state_json|safe }}</script>
+</body>
+</html>
