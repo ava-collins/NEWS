@@ -123,6 +123,12 @@ npx cdk deploy
 `cdk synth` fails if either build output is missing, rather than packaging a
 placeholder.
 
+## Planning docs
+
+The design docs, implementation plans and decision record for this project
+live in the Obsidian vault at `/Users/ava/code/code_vault/code/NEWS`, not in
+this repository. Their history here ends at f2119f1.
+
 ## Licence
 
 AGPL-3.0-only.
