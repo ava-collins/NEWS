@@ -22,6 +22,8 @@ issue until it passes.
 
 ## Checks
 
+In a new checkout, run `npm ci` first.
+
 Run what CI runs:
 
 - `cargo fmt --check`
