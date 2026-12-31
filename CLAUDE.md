@@ -29,6 +29,7 @@ Run what CI runs:
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo test`
+- `cargo test --release -p skyfield --test aspects aspects_for_a_day_stays_inside_the_first_paint_budget -- --exact --nocapture`
 - `npm run lint --workspaces`
 - `npm test --workspaces`
 
