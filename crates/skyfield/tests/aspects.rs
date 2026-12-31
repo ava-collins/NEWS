@@ -316,16 +316,17 @@ fn a_perfection_on_the_near_side_of_a_station_is_not_missed() {
 /// It used to be `#[ignore]`d, which meant the measurement that chose the
 /// plus-or-minus-twelve-hour window was guarded by nothing CI ran. It is no
 /// longer skipped, so the budget has to suit whichever profile is running.
-/// Measured on this machine: 77 ms optimised, 1.68 s unoptimised — about
-/// twenty-two times slower, which is ordinary for floating-point work with no
-/// inlining. The debug bound is therefore scaled, with headroom for a loaded
-/// runner; it still catches the order of regression this test exists for (the
-/// 523 ms first draft would be some 11 s here). `cargo test --release` holds
-/// the real budget.
+/// Measured on an Apple silicon Mac: 77 ms optimised, 1.68 s unoptimised —
+/// about twenty-two times slower, which is ordinary for floating-point work
+/// with no inlining. The debug bound is therefore scaled, with headroom for a
+/// loaded runner; it still catches the order of regression this test exists for
+/// (the 523 ms first draft would be some 11 s here). CI also runs this test in
+/// release, where 400 ms is a regression bound with headroom over the 124 to
+/// 187 ms the runner took for one commit, not the design budget.
 const FIRST_PAINT_BUDGET: std::time::Duration = if cfg!(debug_assertions) {
     std::time::Duration::from_millis(5_000)
 } else {
-    std::time::Duration::from_millis(200)
+    std::time::Duration::from_millis(400)
 };
 
 #[test]

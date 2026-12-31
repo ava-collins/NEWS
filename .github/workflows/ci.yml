@@ -16,6 +16,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # The step above builds in debug, where this timing test is held only to
+      # a loose 5 s bound. This runs it in release, against the 400 ms bound.
+      - run: cargo test --release -p skyfield --test aspects aspects_for_a_day_stays_inside_the_first_paint_budget -- --exact --nocapture
 
   node:
     runs-on: ubuntu-latest
